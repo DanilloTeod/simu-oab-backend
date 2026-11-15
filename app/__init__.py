@@ -1,13 +1,17 @@
 
-from flask import Flask, request
+from flask import Flask, jsonify, request
 from flask_cors import CORS
 from dotenv import load_dotenv
 from datetime import datetime, timedelta, timezone
 import os
 from sqlalchemy import inspect, text
-from app.extensions import db, jwt
+from werkzeug.middleware.proxy_fix import ProxyFix
+from app.extensions import db, jwt, limiter
 
 load_dotenv()
+
+
+ATIVIDADE_INTERVALO_GRAVACAO = timedelta(seconds=60)
 
 
 def create_app(test_config=None):
@@ -22,6 +26,23 @@ def create_app(test_config=None):
         raise RuntimeError(
             "JWT_SECRET_KEY não foi configurada no ambiente."
         )
+    chave_de_exemplo = api_jwt_key.strip().lower() in {
+        "change-me",
+        "change-me-in-production",
+        "your-secret-key",
+        "your-secret-key-here",
+        "secret",
+        "placeholder",
+        "test-secret",
+        "test-key-long-enough-for-hmac-sha256",
+    }
+    if len(api_jwt_key) < 32 or (
+        chave_de_exemplo and not (test_config or {}).get("TESTING")
+    ):
+        raise RuntimeError(
+            "JWT_SECRET_KEY deve ter pelo menos 32 caracteres e não pode "
+            "usar um valor de exemplo."
+        )
 
     # Configurações básicas
     app.config["SQLALCHEMY_DATABASE_URI"] = os.getenv(
@@ -32,8 +53,17 @@ def create_app(test_config=None):
 
     # Configurações JWT
     app.config["JWT_SECRET_KEY"] = api_jwt_key
-    app.config["JWT_ACCESS_TOKEN_EXPIRES"] = timedelta(days=30)
+    app.config["JWT_ACCESS_TOKEN_EXPIRES"] = timedelta(hours=8)
+    app.config["MAX_CONTENT_LENGTH"] = 256 * 1024
     app.config["JWT_TOKEN_LOCATION"] = ["headers"]
+    app.config["RATELIMIT_STORAGE_URI"] = os.getenv(
+        "RATELIMIT_STORAGE_URI",
+        "memory://",
+    )
+    app.config["RATELIMIT_HEADERS_ENABLED"] = True
+    app.config["RATELIMIT_ENABLED"] = not bool(
+        (test_config or {}).get("TESTING")
+    )
     app.config["PERSONAL_THEME_STUDENT_IDS"] = os.getenv(
         "PERSONAL_THEME_STUDENT_IDS",
         "",
@@ -41,6 +71,21 @@ def create_app(test_config=None):
 
     if test_config:
         app.config.update(test_config)
+
+    # Atrás de proxy reverso (PythonAnywhere etc.) o IP real vem de
+    # X-Forwarded-For. Defina TRUSTED_PROXIES com o número de proxies
+    # confiáveis; 0 (padrão) ignora o header e evita falsificação de IP.
+    try:
+        proxies_confiaveis = int(os.getenv("TRUSTED_PROXIES", "0"))
+    except ValueError as erro:
+        raise RuntimeError("TRUSTED_PROXIES deve ser um inteiro.") from erro
+    if proxies_confiaveis > 0:
+        app.wsgi_app = ProxyFix(
+            app.wsgi_app,
+            x_for=proxies_confiaveis,
+            x_proto=proxies_confiaveis,
+            x_host=proxies_confiaveis,
+        )
 
     try:
         personal_theme_student_ids = frozenset(
@@ -68,11 +113,21 @@ def create_app(test_config=None):
         ).split(",")
         if origin.strip()
     ]
-    CORS(app, resources={r"/api/*": {"origins": frontend_origins}})
+    CORS(
+        app,
+        resources={r"/api/*": {"origins": frontend_origins}},
+        expose_headers=[
+            "X-Total-Count",
+            "X-Page",
+            "X-Per-Page",
+            "X-Total-Pages",
+        ],
+    )
 
     # Inicializa as extensões
     db.init_app(app)
     jwt.init_app(app)
+    limiter.init_app(app)
 
     # Registra as rotas
     from app.routes.auth import auth_bp
@@ -82,6 +137,39 @@ def create_app(test_config=None):
     app.register_blueprint(auth_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(simulados_bp)
+
+    @app.after_request
+    def adicionar_headers_de_seguranca(resposta):
+        resposta.headers.setdefault("X-Content-Type-Options", "nosniff")
+        resposta.headers.setdefault("X-Frame-Options", "DENY")
+        resposta.headers.setdefault(
+            "Referrer-Policy",
+            "strict-origin-when-cross-origin",
+        )
+        resposta.headers.setdefault(
+            "Permissions-Policy",
+            "camera=(), microphone=(), geolocation=()",
+        )
+        resposta.headers.setdefault(
+            "Content-Security-Policy",
+            "default-src 'none'; frame-ancestors 'none'; base-uri 'none'",
+        )
+        if not app.debug and not app.testing:
+            resposta.headers.setdefault(
+                "Strict-Transport-Security",
+                "max-age=31536000",
+            )
+        return resposta
+
+    @app.errorhandler(413)
+    def corpo_grande_demais(erro):
+        return jsonify({"erro": "Requisição grande demais."}), 413
+
+    @app.errorhandler(429)
+    def limite_de_requisicoes_excedido(erro):
+        return jsonify({
+            "erro": "Muitas tentativas. Aguarde antes de tentar novamente."
+        }), 429
 
     # Importa os modelos e cria as tabelas
     from app import models
@@ -122,10 +210,11 @@ def create_app(test_config=None):
         if agora - ultima_atividade >= timedelta(hours=1):
             return True
 
+        # Evita um COMMIT por requisição: grava no máximo uma vez por minuto.
         if request.path not in {
             "/api/presenca",
             "/api/admin/dashboard",
-        }:
+        } and agora - ultima_atividade >= ATIVIDADE_INTERVALO_GRAVACAO:
             estudante.last_activity_at = agora
             db.session.commit()
 
@@ -159,6 +248,14 @@ def _migrar_colunas_de_contas():
             conexao.execute(text(
                 "ALTER TABLE estudante ADD COLUMN last_activity_at DATETIME"
             ))
+        conexao.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_resultado_simulado_estudante_id "
+            "ON resultado_simulado (estudante_id)"
+        ))
+        conexao.execute(text(
+            "CREATE INDEX IF NOT EXISTS ix_resultado_simulado_data_envio "
+            "ON resultado_simulado (data_envio)"
+        ))
 
 
 def _configurar_administradores_iniciais():

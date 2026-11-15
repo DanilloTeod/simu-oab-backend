@@ -1,6 +1,5 @@
 
 import os
-import re
 import smtplib
 import ssl
 from datetime import datetime, timedelta, timezone
@@ -20,12 +19,14 @@ from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.security import generate_password_hash
 
 from app.extensions import db
+from app.extensions import limiter
 from app.models import Estudante
+from app.validators import EMAIL_PATTERN, email_valido, erro_de_senha
+from flask_limiter.util import get_remote_address
 
 
 auth_bp = Blueprint("auth", __name__)
 RESET_TOKEN_MAX_AGE = 60 * 60
-EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 RESET_REQUEST_RESPONSE = {
     "mensagem": (
         "Se a conta estiver cadastrada, você receberá um email "
@@ -36,7 +37,7 @@ RESET_REQUEST_RESPONSE = {
 
 def _serializador_redefinicao():
     return URLSafeTimedSerializer(
-        current_app.config["JWT_SECRET_KEY"],
+        os.getenv("RESET_SECRET_KEY") or current_app.config["JWT_SECRET_KEY"],
         salt="password-reset",
     )
 
@@ -115,6 +116,7 @@ def estudante_pode_usar_tema_pessoal(estudante):
 
 # Cadastro público
 @auth_bp.route("/api/cadastro", methods=["POST"])
+@limiter.limit("5 per hour")
 def cadastrar():
     dados = request.get_json(silent=True)
 
@@ -137,10 +139,12 @@ def cadastrar():
     if len(nome) > 120 or len(email) > 150:
         return jsonify({"erro": "Nome ou email excede o tamanho permitido."}), 400
 
-    if len(senha) < 8:
-        return jsonify({
-            "erro": "A senha deve ter pelo menos 8 caracteres."
-        }), 400
+    if not email_valido(email):
+        return jsonify({"erro": "Informe um email válido."}), 400
+
+    erro_senha = erro_de_senha(senha)
+    if erro_senha:
+        return jsonify({"erro": erro_senha}), 400
 
     if Estudante.query.filter_by(email=email).first():
         return jsonify({
@@ -168,7 +172,17 @@ def cadastrar():
 
 
 # Login público
+def _chave_login_por_email():
+    dados = request.get_json(silent=True)
+    email = dados.get("email") if isinstance(dados, dict) else None
+    if isinstance(email, str) and email.strip():
+        return "login:" + email.strip().lower()[:150]
+    return get_remote_address()
+
+
 @auth_bp.route("/api/login", methods=["POST"])
+@limiter.limit("10 per minute")
+@limiter.limit("8 per 15 minutes", key_func=_chave_login_por_email)
 def login():
     dados = request.get_json(silent=True)
 
@@ -221,8 +235,10 @@ def login():
 def registrar_atividade_sessao():
     expira_em = datetime.fromtimestamp(get_jwt()["exp"], timezone.utc)
     resposta = {"mensagem": "Atividade registrada."}
-    if expira_em - datetime.now(timezone.utc) < timedelta(days=7):
+    if expira_em - datetime.now(timezone.utc) < timedelta(hours=4):
         estudante = db.session.get(Estudante, int(get_jwt_identity()))
+        if estudante is None or estudante.is_deleted:
+            return jsonify({"erro": "Estudante não encontrado."}), 404
         resposta["token"] = create_access_token(
             identity=str(estudante.id),
             additional_claims={"auth_version": estudante.auth_version},
@@ -256,6 +272,7 @@ def perfil():
 
 @auth_bp.route("/api/password/forgot", methods=["POST"])
 @auth_bp.route("/api/senha/recuperar", methods=["POST"])
+@limiter.limit("3 per hour")
 def solicitar_redefinicao_senha():
     dados = request.get_json(silent=True)
     email = dados.get("email") if isinstance(dados, dict) else None
@@ -284,6 +301,7 @@ def solicitar_redefinicao_senha():
 
 @auth_bp.route("/api/password/reset", methods=["POST"])
 @auth_bp.route("/api/senha/redefinir", methods=["POST"])
+@limiter.limit("10 per hour")
 def redefinir_senha():
     dados = request.get_json(silent=True)
     if not isinstance(dados, dict):
@@ -293,10 +311,9 @@ def redefinir_senha():
     senha = dados.get("senha")
     if not isinstance(token, str) or not token:
         return jsonify({"erro": "Token inválido ou expirado."}), 400
-    if not isinstance(senha, str) or len(senha) < 8:
-        return jsonify({
-            "erro": "A senha deve ter pelo menos 8 caracteres."
-        }), 400
+    erro_senha = erro_de_senha(senha)
+    if erro_senha:
+        return jsonify({"erro": erro_senha}), 400
 
     try:
         conteudo = _serializador_redefinicao().loads(
@@ -381,12 +398,7 @@ def editar_perfil():
 
     if "email" in dados:
         email = dados["email"]
-        if (
-            not isinstance(email, str)
-            or not email.strip()
-            or len(email.strip()) > 150
-            or not EMAIL_PATTERN.fullmatch(email.strip())
-        ):
+        if not email_valido(email):
             return jsonify({"erro": "Informe um email válido."}), 400
         email = email.strip().lower()
         duplicado = Estudante.query.filter(
@@ -399,10 +411,9 @@ def editar_perfil():
 
     if "nova_senha" in dados:
         senha = dados["nova_senha"]
-        if not isinstance(senha, str) or len(senha) < 8:
-            return jsonify({
-                "erro": "A senha deve ter pelo menos 8 caracteres."
-            }), 400
+        erro_senha = erro_de_senha(senha)
+        if erro_senha:
+            return jsonify({"erro": erro_senha}), 400
         estudante.set_senha(senha)
 
     estudante.last_activity_at = datetime.now(timezone.utc)

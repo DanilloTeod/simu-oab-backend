@@ -40,7 +40,7 @@ class ResultadoSimulado(db.Model):
     id = db.Column(db.Integer, primary_key=True)
 
     # db.ForeignKey('estudante.id') relaciona o id às duas tabelas
-    estudante_id = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=False)
+    estudante_id = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=False, index=True)
     edicao_prova = db.Column(db.Integer, nullable=False)
     questoes_totais = db.Column(db.Integer, nullable=False)
     questoes_corretas = db.Column(db.Integer, nullable=False)
@@ -56,7 +56,7 @@ class ResultadoSimulado(db.Model):
     
     """
     respostas_marcadas = db.Column(db.JSON, nullable=False)
-    data_envio = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc))
+    data_envio = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)
 
 
 class Presenca(db.Model):

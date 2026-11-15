@@ -101,6 +101,19 @@ def token_redefinicao_para(app, estudante_id):
         })
 
 
+def test_chave_jwt_fraca_e_rejeitada():
+    with pytest.raises(RuntimeError, match="JWT_SECRET_KEY"):
+        create_app({
+            "JWT_SECRET_KEY": "fraca",
+            "SQLALCHEMY_DATABASE_URI": "sqlite://",
+        })
+    with pytest.raises(RuntimeError, match="JWT_SECRET_KEY"):
+        create_app({
+            "JWT_SECRET_KEY": "test-key-long-enough-for-hmac-sha256",
+            "SQLALCHEMY_DATABASE_URI": "sqlite://",
+        })
+
+
 def smtp_mock(monkeypatch, error=None):
     servidor = MagicMock()
     servidor_cm = MagicMock()
@@ -225,7 +238,7 @@ def test_atividade_renova_jwt_proximo_da_expiracao(client, app):
         token = create_access_token(
             identity=str(estudante_id),
             additional_claims={"auth_version": estudante.auth_version},
-            expires_delta=timedelta(days=1),
+            expires_delta=timedelta(hours=2),
         )
 
     resposta = client.post(
@@ -464,6 +477,84 @@ def test_historico_requer_login_e_retorna_apenas_resultados_do_aluno(client, app
     assert resposta.status_code == 200
     assert len(resposta.get_json()) == 1
     assert resposta.get_json()[0]["edition"] == 47
+    assert resposta.headers["X-Total-Count"] == "1"
+    assert resposta.headers["X-Page"] == "1"
+    assert resposta.headers["X-Per-Page"] == "20"
+    assert resposta.headers["X-Total-Pages"] == "1"
+
+
+def test_historico_pagina_resultados_e_valida_parametros(client, app):
+    estudante_id = app.config["TEST_STUDENT_ID"]
+    with app.app_context():
+        db.session.add_all([
+            ResultadoSimulado(
+                estudante_id=estudante_id,
+                edicao_prova=46,
+                questoes_totais=1,
+                questoes_corretas=0,
+                respostas_marcadas=[],
+            ),
+            ResultadoSimulado(
+                estudante_id=estudante_id,
+                edicao_prova=45,
+                questoes_totais=1,
+                questoes_corretas=1,
+                respostas_marcadas=[],
+            ),
+        ])
+        db.session.commit()
+
+    token = token_para(app, estudante_id)
+    pagina_um = client.get(
+        "/api/simulados/historico?page=1&per_page=2",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    pagina_dois = client.get(
+        "/api/simulados/historico?page=2&per_page=2",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    invalida = client.get(
+        "/api/simulados/historico?page=1&per_page=101",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert pagina_um.status_code == 200
+    assert len(pagina_um.get_json()) == 2
+    assert pagina_um.headers["X-Total-Count"] == "3"
+    assert pagina_um.headers["X-Total-Pages"] == "2"
+    assert pagina_dois.status_code == 200
+    assert len(pagina_dois.get_json()) == 1
+    assert pagina_dois.get_json()[0]["edition"] not in {
+        item["edition"] for item in pagina_um.get_json()
+    }
+    assert invalida.status_code == 400
+
+
+def test_login_tem_rate_limit_por_ip(monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAILS", "")
+    rate_app = create_app({
+        "TESTING": True,
+        "RATELIMIT_ENABLED": True,
+        "SQLALCHEMY_DATABASE_URI": "sqlite://",
+        "JWT_SECRET_KEY": "test-key-long-enough-for-hmac-sha256",
+    })
+    with rate_app.test_client() as rate_client:
+        respostas = [
+            rate_client.post("/api/login", json={
+                "email": f"nao-existe-{indice}@example.com",
+                "senha": "senha-incorreta",
+            })
+            for indice in range(11)
+        ]
+
+    with rate_app.app_context():
+        db.session.remove()
+        db.drop_all()
+
+    assert all(resposta.status_code == 401 for resposta in respostas[:10])
+    assert respostas[-1].status_code == 429
+    assert "Muitas tentativas" in respostas[-1].get_json()["erro"]
+    assert "Retry-After" in respostas[-1].headers
 
 
 def test_dashboard_admin_autorizado_e_rejeita_aluno_comum(client, app):
@@ -699,6 +790,20 @@ def test_cors_permite_preflight_da_vercel(client):
         "https://simu-oab.vercel.app"
     )
     assert "POST" in resposta.headers["Access-Control-Allow-Methods"]
+    assert "X-Total-Count" in resposta.headers["Access-Control-Expose-Headers"]
+
+
+def test_respostas_da_api_incluem_headers_de_seguranca(client):
+    resposta = client.get("/api/presenca")
+
+    assert resposta.headers["X-Content-Type-Options"] == "nosniff"
+    assert resposta.headers["X-Frame-Options"] == "DENY"
+    assert resposta.headers["Referrer-Policy"] == (
+        "strict-origin-when-cross-origin"
+    )
+    assert resposta.headers["Content-Security-Policy"] == (
+        "default-src 'none'; frame-ancestors 'none'; base-uri 'none'"
+    )
 
 
 def test_migracao_adiciona_colunas_em_banco_existente(tmp_path, monkeypatch):
@@ -730,3 +835,125 @@ def test_migracao_adiciona_colunas_em_banco_existente(tmp_path, monkeypatch):
         assert estudante.is_deleted is False
         assert estudante.auth_version == 0
         assert estudante.last_activity_at is None
+
+
+def _payload_simulado(**mudancas):
+    payload = {
+        "edition": 45,
+        "total_questions": 2,
+        "score": 1,
+        "answers": [
+            {"question_id": 1, "subject": "civil",
+             "selected_option": "a", "is_correct": True},
+            {"question_id": 2, "subject": "penal",
+             "selected_option": "b", "is_correct": False},
+        ],
+    }
+    payload.update(mudancas)
+    return payload
+
+
+@pytest.mark.parametrize("mudancas", [
+    {"score": 99},
+    {"score": -1},
+    {"score": True},
+    {"total_questions": 0},
+    {"total_questions": 1000},
+    {"edition": "abc"},
+    {"edition": 0},
+    {"answers": "texto"},
+    {"answers": [{"question_id": 1}]},
+    {"score": 2},  # não confere com is_correct
+    {"answers": [{"question_id": 1, "subject": "civil",
+                  "selected_option": "z", "is_correct": True}] * 2},
+])
+def test_salvar_simulado_rejeita_payload_invalido(client, app, mudancas):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    resposta = client.post(
+        "/api/simulados/salvar",
+        json=_payload_simulado(**mudancas),
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resposta.status_code == 400
+    assert "detalhes" not in resposta.get_json()
+
+
+def test_salvar_simulado_rejeita_corpo_gigante(client, app):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    resposta = client.post(
+        "/api/simulados/salvar",
+        data="x" * (300 * 1024),
+        content_type="application/json",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resposta.status_code == 413
+
+
+def test_estatisticas_agregam_por_materia_e_evolucao(client, app):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    headers = {"Authorization": f"Bearer {token}"}
+    assert client.post(
+        "/api/simulados/salvar", json=_payload_simulado(), headers=headers,
+    ).status_code == 201
+
+    resposta = client.get("/api/estatisticas", headers=headers)
+    dados = resposta.get_json()
+
+    assert resposta.status_code == 200
+    # 1 simulado do fixture (1 questão certa) + 1 novo (1 de 2)
+    assert dados["completed_simulations"] == 2
+    assert dados["questions_answered"] == 3
+    assert dados["correct_answers"] == 2
+    assert dados["overall_accuracy"] == 66.7
+    materias = {item["subject"]: item for item in dados["subjects"]}
+    assert materias["etica"]["accuracy"] == 100
+    assert materias["penal"]["accuracy"] == 0
+    assert len(dados["evolution"]) == 2
+    assert dados["evolution"][-1]["percentage"] == 50
+
+
+def test_estatisticas_exigem_autenticacao_e_isolam_alunos(client, app):
+    assert client.get("/api/estatisticas").status_code == 401
+
+    token = token_para(app, app.config["TEST_ADMIN_ID"])
+    dados = client.get(
+        "/api/estatisticas", headers={"Authorization": f"Bearer {token}"},
+    ).get_json()
+    assert dados["completed_simulations"] == 0
+    assert dados["overall_accuracy"] == 0
+
+
+def test_cadastro_rejeita_email_invalido_e_senha_comum(client):
+    base = {"nome": "Ana", "email": "ana@example.com", "senha": "senha-forte-1"}
+    assert client.post(
+        "/api/cadastro", json={**base, "email": "sem-arroba"},
+    ).status_code == 400
+    assert client.post(
+        "/api/cadastro", json={**base, "senha": "12345678"},
+    ).status_code == 400
+    assert client.post("/api/cadastro", json=base).status_code == 201
+
+
+def test_login_tem_rate_limit_por_email(monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAILS", "")
+    rate_app = create_app({
+        "TESTING": True,
+        "RATELIMIT_ENABLED": True,
+        "SQLALCHEMY_DATABASE_URI": "sqlite://",
+        "JWT_SECRET_KEY": "test-key-long-enough-for-hmac-sha256",
+    })
+    with rate_app.test_client() as rate_client:
+        respostas = [
+            rate_client.post("/api/login", json={
+                "email": "alvo@example.com", "senha": "errada",
+            })
+            for _ in range(9)
+        ]
+    with rate_app.app_context():
+        db.session.remove()
+        db.drop_all()
+
+    assert all(r.status_code == 401 for r in respostas[:8])
+    assert respostas[-1].status_code == 429

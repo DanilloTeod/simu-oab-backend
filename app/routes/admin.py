@@ -9,6 +9,8 @@ from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.date_utils import isoformat_utc
 from app.models import Estudante, Presenca, ResultadoSimulado
+from app.validators import email_valido, erro_de_senha
+from app.extensions import limiter
 
 
 admin_bp = Blueprint("admin", __name__)
@@ -45,6 +47,7 @@ def exigir_admin():
 
 
 @admin_bp.route("/api/presenca", methods=["POST"])
+@limiter.limit("20 per minute")
 @jwt_required(optional=True)
 def registrar_presenca():
     dados = request.get_json(silent=True)
@@ -78,23 +81,19 @@ def registrar_presenca():
     ).delete(synchronize_session=False)
     db.session.commit()
 
-    presencas_ativas = Presenca.query.filter(
-        Presenca.ultima_atividade >= agora - ONLINE_WINDOW
-    ).all()
-    alunos_online = {
-        presenca.estudante_id
-        for presenca in presencas_ativas
-        if presenca.estudante_id is not None
-    }
-    anonimos_online = sum(
-        presenca.estudante_id is None for presenca in presencas_ativas
-    )
+    ativas = Presenca.ultima_atividade >= agora - ONLINE_WINDOW
+    alunos_online = db.session.query(
+        db.func.count(db.distinct(Presenca.estudante_id))
+    ).filter(ativas, Presenca.estudante_id.isnot(None)).scalar() or 0
+    anonimos_online = db.session.query(db.func.count()).select_from(
+        Presenca
+    ).filter(ativas, Presenca.estudante_id.is_(None)).scalar() or 0
 
     return jsonify({
         "mensagem": "Presença atualizada.",
-        "online_students": len(alunos_online),
+        "online_students": alunos_online,
         "online_anonymous": anonimos_online,
-        "online_total": len(alunos_online) + anonimos_online,
+        "online_total": alunos_online + anonimos_online,
     }), 200
 
 
@@ -207,14 +206,11 @@ def criar_usuario_admin():
 
     nome = nome.strip()
     email = email.strip().lower()
-    if len(nome) > 120 or len(email) > 150 or "@" not in email or any(
-        caractere.isspace() for caractere in email
-    ):
+    if len(nome) > 120 or not email_valido(email):
         return jsonify({"erro": "Informe um nome e email válidos."}), 400
-    if len(senha) < 8:
-        return jsonify({
-            "erro": "A senha deve ter pelo menos 8 caracteres."
-        }), 400
+    erro_senha = erro_de_senha(senha)
+    if erro_senha:
+        return jsonify({"erro": erro_senha}), 400
     if Estudante.query.filter_by(email=email).first():
         return jsonify({"erro": "Este email já está cadastrado."}), 409
 
@@ -358,13 +354,7 @@ def editar_usuario_admin(estudante_id):
 
     if "email" in dados:
         email = dados["email"]
-        if (
-            not isinstance(email, str)
-            or not email.strip()
-            or len(email.strip()) > 150
-            or "@" not in email
-            or any(caractere.isspace() for caractere in email)
-        ):
+        if not email_valido(email):
             return jsonify({"erro": "Informe um email válido."}), 400
         email = email.strip().lower()
         duplicado = Estudante.query.filter(
@@ -377,10 +367,9 @@ def editar_usuario_admin(estudante_id):
 
     if "senha" in dados:
         senha = dados["senha"]
-        if not isinstance(senha, str) or len(senha) < 8:
-            return jsonify({
-                "erro": "A senha deve ter pelo menos 8 caracteres."
-            }), 400
+        erro_senha = erro_de_senha(senha)
+        if erro_senha:
+            return jsonify({"erro": erro_senha}), 400
         estudante.set_senha(senha)
 
     estudante.auth_version += 1

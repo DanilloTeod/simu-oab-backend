@@ -5,7 +5,7 @@ API REST para cadastro e autenticação de estudantes e persistência dos result
 ## Funcionalidades
 
 - Cadastro de estudantes com senha armazenada como hash.
-- Login e emissão de token JWT com validade técnica de 30 dias e expiração por uma hora sem atividade.
+- Login e emissão de token JWT com validade técnica de 8 horas (renovado durante o uso) e expiração por uma hora sem atividade.
 - Consulta do perfil do estudante autenticado.
 - Salvamento do resultado e das respostas de um simulado.
 - Histórico de simulados protegido por JWT.
@@ -37,13 +37,22 @@ pip install -r requirements.txt
 Configure a chave usada para assinar os tokens. É possível defini-la no ambiente:
 
 ```bash
-export JWT_SECRET_KEY="$(python -c 'import secrets; print(secrets.token_hex(32))')"
+python -c "import secrets; print(secrets.token_hex(32))"
 ```
 
-Ou crie um arquivo `.env` na raiz do backend, que não deve ser versionado:
+Copie o valor gerado para `JWT_SECRET_KEY` no ambiente local e no painel do
+serviço de produção. Use uma chave diferente para cada ambiente; trocá-la
+revoga todos os JWTs e links de redefinição de senha existentes. Nunca publique
+o valor ou o arquivo `.env`. `.env.example` contém apenas nomes e valores não
+secretos.
+
+Copie `.env.example` para `.env` e preencha as variáveis necessárias:
 
 ```dotenv
-JWT_SECRET_KEY=uma-chave-aleatoria-forte
+JWT_SECRET_KEY=<cole-aqui-o-valor-aleatorio-gerado>
+DATABASE_URL=sqlite:///banco_dados.db
+FRONTEND_ORIGINS=http://localhost:5173,https://simu-oab.vercel.app
+RATELIMIT_STORAGE_URI=memory://
 SMTP_HOST=smtp.example.com
 SMTP_PORT=587
 SMTP_USERNAME=usuario-smtp
@@ -55,6 +64,13 @@ FRONTEND_URL=https://simu-oab.vercel.app
 
 `DATABASE_URL` pode apontar para um arquivo SQLite absoluto. Sem essa variável, o app usa `instance/banco_dados.db` relativo à aplicação. `FRONTEND_ORIGINS` recebe uma lista de origens permitidas separadas por vírgula; o padrão permite Vite local e `https://simu-oab.vercel.app`. `ADMIN_EMAILS` recebe emails separados por vírgula e concede a permissão administrativa inicial a essas contas. Cadastre a conta com esse email e faça login; depois, administradores podem conceder a permissão a outras contas pelo painel. Contas configuradas em `ADMIN_EMAILS` ficam protegidas contra remoção da permissão e exclusão até que o email seja retirado da variável.
 
+O Flask-Limiter limita login (10/minuto por IP e 8 a cada 15 minutos por e-mail), presença (20/minuto), cadastro (5/hora), recuperação
+de senha (3/hora) e redefinição (10/hora). `RATELIMIT_STORAGE_URI` aceita uma
+URI de armazenamento compatível; `memory://` é conveniente para desenvolvimento,
+mas não compartilha contadores entre processos e perde os contadores ao reiniciar.
+Configure Redis ou outro armazenamento compartilhado no deploy com múltiplos
+workers. Atrás de proxy reverso (ex.: PythonAnywhere), defina `TRUSTED_PROXIES=1` para que o limite use o IP real do cliente; deixe `0` se o app for exposto diretamente.
+
 O envio da recuperação de senha usa `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` e `MAIL_FROM`; `SMTP_PORT` assume `587` e `SMTP_USE_TLS` assume `true` quando omitidos. `SMTP_USE_TLS=false` desativa STARTTLS e deve ser usado somente quando o servidor SMTP estiver em uma rede confiável. `FRONTEND_URL` é a origem pública do frontend e recebe o link `/?reset_token=...`. Sem configuração SMTP ou em caso de falha no envio, a API mantém a resposta genérica e registra o erro para diagnóstico no log do servidor; nunca configure credenciais SMTP no frontend.
 
 Inicie o servidor:
@@ -63,7 +79,7 @@ Inicie o servidor:
 python run.py
 ```
 
-Por padrão, o Flask inicia em `http://127.0.0.1:5000`. A aplicação encerra com erro se `JWT_SECRET_KEY` não estiver configurada. Na inicialização, as tabelas são criadas no SQLite em `instance/banco_dados.db` se ainda não existirem; as colunas de permissão, exclusão lógica, versão de autenticação e última atividade também são adicionadas às instalações existentes. Após atualizar para esta versão, estudantes precisarão fazer login novamente para iniciar o controle de inatividade.
+Por padrão, o Flask inicia em `http://127.0.0.1:5000`. A aplicação encerra com erro se `JWT_SECRET_KEY` não estiver configurada, tiver menos de 32 caracteres ou for um valor de exemplo conhecido. As respostas da API incluem CSP restritiva e headers contra MIME sniffing e framing; HSTS é habilitado fora de debug/teste. Na inicialização, as tabelas são criadas no SQLite em `instance/banco_dados.db` se ainda não existirem; as colunas de permissão, exclusão lógica, versão de autenticação e última atividade também são adicionadas às instalações existentes. Após atualizar para esta versão, estudantes precisarão fazer login novamente para iniciar o controle de inatividade.
 
 ## API
 
@@ -191,9 +207,20 @@ O resultado fica associado ao estudante identificado pelo token. Resposta `201`:
 }
 ```
 
+O servidor valida o payload: `edition` entre 1 e 200, `total_questions` entre 1 e 80, `score` entre 0 e o total e igual ao número de respostas com `is_correct: true`, no máximo uma resposta por questão do total, alternativas `a`–`d` e corpo de até 256 KB. Payloads inválidos retornam `400`. Limite de 30 salvamentos por hora.
+
 Sem token válido, a extensão JWT rejeita a requisição. O registro contém edição, quantidade total de questões, pontuação, respostas marcadas e data de envio.
 
+### `GET /api/estatisticas`
+
+Rota protegida. Agrega os simulados do estudante autenticado: `completed_simulations`, `questions_answered`, `correct_answers`, `overall_accuracy` (%), `subjects` (lista com `subject`, `answered`, `correct`, `accuracy`, do melhor para o pior) e `evolution` (últimos 20 simulados com `percentage`).
+
 ### `GET /api/simulados/historico`
+
+Aceita `page` (padrão `1`) e `per_page` (padrão `20`, máximo `100`). O corpo da
+resposta continua sendo uma lista JSON; os headers `X-Total-Count`, `X-Page`,
+`X-Per-Page` e `X-Total-Pages` informam os metadados. Valores fora dos limites
+retornam `400`.
 
 Rota protegida. Envie o JWT no cabeçalho `Authorization: Bearer <jwt>`. A resposta contém somente os simulados do estudante autenticado, do mais recente para o mais antigo:
 
@@ -249,7 +276,7 @@ O cliente da API está em [`src/js/api.js`](../simu-oab-frontend/src/js/api.js).
 
 Após o login, o frontend guarda o JWT em `localStorage` na chave `token_oab` e o nome em `user_name`. Ao salvar um simulado, envia o JWT como `Bearer` e o objeto com `edition`, `total_questions`, `score` e `answers`. O frontend só tenta salvar o resultado quando encontra um token.
 
-O JWT tem validade técnica de 30 dias e é renovado próximo da expiração enquanto a sessão está ativa. A conta encerra a sessão após uma hora sem atividade. Requisições autenticadas e o endpoint `POST /api/sessao/atividade` atualizam a atividade; heartbeats automáticos de presença e consultas periódicas do painel não contam como interação.
+O JWT tem validade técnica de 8 horas e é renovado nas últimas 4 horas enquanto a sessão está ativa. A conta encerra a sessão após uma hora sem atividade. Requisições autenticadas e o endpoint `POST /api/sessao/atividade` atualizam a atividade; heartbeats automáticos de presença e consultas periódicas do painel não contam como interação.
 
 No modo de desenvolvimento, o frontend usa `http://127.0.0.1:5000`; no build de produção, usa `https://danilloteod.pythonanywhere.com`. As questões continuam sendo carregadas separadamente pelo frontend a partir de `/data/questoes_oab_<edição>_tipo1.json`. O backend aceita as origens `http://localhost:5173`, `http://127.0.0.1:5173` e `https://simu-oab.vercel.app` por padrão. Defina `FRONTEND_ORIGINS` para sobrescrever a lista, usando origens completas separadas por vírgula.
 
@@ -294,7 +321,7 @@ Se já existe um banco com dados no servidor, mantenha `DATABASE_URL` apontando 
 
 ## Testes
 
-As dependências incluem `pytest`; execute a suíte com:
+Instale `pip install -r requirements-dev.txt` e execute a suíte com:
 
 ```bash
 python -m pytest -q
