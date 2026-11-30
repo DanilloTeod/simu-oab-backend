@@ -845,7 +845,7 @@ def _payload_simulado(**mudancas):
         "answers": [
             {"question_id": 1, "subject": "civil",
              "selected_option": "a", "is_correct": True},
-            {"question_id": 2, "subject": "penal",
+            {"question_id": 30, "subject": "penal",
              "selected_option": "b", "is_correct": False},
         ],
     }
@@ -854,16 +854,15 @@ def _payload_simulado(**mudancas):
 
 
 @pytest.mark.parametrize("mudancas", [
-    {"score": 99},
-    {"score": -1},
-    {"score": True},
     {"total_questions": 0},
     {"total_questions": 1000},
     {"edition": "abc"},
     {"edition": 0},
     {"answers": "texto"},
     {"answers": [{"question_id": 1}]},
-    {"score": 2},  # não confere com is_correct
+    {"edition": 38},  # edição sem gabarito no servidor
+    {"answers": [{"question_id": 81, "selected_option": "a"}]},
+    {"answers": [{"question_id": 1, "selected_option": "a"}] * 2},
     {"answers": [{"question_id": 1, "subject": "civil",
                   "selected_option": "z", "is_correct": True}] * 2},
 ])
@@ -909,7 +908,8 @@ def test_estatisticas_agregam_por_materia_e_evolucao(client, app):
     assert dados["overall_accuracy"] == 66.7
     materias = {item["subject"]: item for item in dados["subjects"]}
     assert materias["etica"]["accuracy"] == 100
-    assert materias["penal"]["accuracy"] == 0
+    assert materias["administrativo"]["accuracy"] == 0
+    assert "penal" not in materias  # matéria vem do gabarito, não do cliente
     assert len(dados["evolution"]) == 2
     assert dados["evolution"][-1]["percentage"] == 50
 
@@ -957,3 +957,84 @@ def test_login_tem_rate_limit_por_email(monkeypatch):
 
     assert all(r.status_code == 401 for r in respostas[:8])
     assert respostas[-1].status_code == 429
+
+
+def test_salvar_simulado_corrige_com_gabarito_do_servidor(client, app):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    # Cliente tenta forjar: diz que acertou tudo, mas Q30 é "d" e Q40 é "a".
+    resposta = client.post(
+        "/api/simulados/salvar",
+        json={
+            "edition": 45,
+            "total_questions": 3,
+            "score": 3,
+            "answers": [
+                {"question_id": 1, "subject": "civil",
+                 "selected_option": "A", "is_correct": True},
+                {"question_id": 30, "subject": "civil",
+                 "selected_option": "b", "is_correct": True},
+                {"question_id": 40, "subject": "civil",
+                 "selected_option": "c", "is_correct": True},
+            ],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resposta.status_code == 201
+    dados = resposta.get_json()
+    assert dados["score"] == 1
+    assert [r["is_correct"] for r in dados["answers"]] == [True, False, False]
+    assert [r["subject"] for r in dados["answers"]] == [
+        "etica", "administrativo", "civil",
+    ]
+    with app.app_context():
+        salvo = db.session.get(ResultadoSimulado, dados["resultado_id"])
+        assert salvo.questoes_corretas == 1
+        assert salvo.respostas_marcadas == dados["answers"]
+
+
+def test_salvar_simulado_aceita_payload_sem_score_e_is_correct(client, app):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    resposta = client.post(
+        "/api/simulados/salvar",
+        json={
+            "edition": "45",
+            "total_questions": 80,
+            "answers": [{"question_id": 1, "selected_option": "a"}],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resposta.status_code == 201
+    assert resposta.get_json()["score"] == 1
+
+
+@pytest.mark.parametrize("opcao", ["a", "b", "c", "d"])
+def test_questao_anulada_vale_ponto_para_qualquer_alternativa(
+    client, app, opcao,
+):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    resposta = client.post(
+        "/api/simulados/salvar",
+        json={
+            "edition": 40,  # questão 5 da 40ª edição foi anulada
+            "total_questions": 1,
+            "answers": [{"question_id": 5, "selected_option": opcao}],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resposta.status_code == 201
+    assert resposta.get_json()["score"] == 1
+
+
+def test_gabarito_do_servidor_cobre_edicoes_e_anuladas():
+    from app.gabaritos import carregar_gabaritos
+
+    gabaritos = carregar_gabaritos()
+    assert sorted(gabaritos) == list(range(39, 48))
+    assert all(len(questoes) == 80 for questoes in gabaritos.values())
+    assert gabaritos[40][5]["correta"] is None
+    assert gabaritos[42][43]["correta"] is None
+    assert gabaritos[47][47]["correta"] is None
+    assert gabaritos[45][1] == {"correta": "a", "materia": "etica"}
