@@ -45,15 +45,14 @@ class ResultadoSimulado(db.Model):
     questoes_totais = db.Column(db.Integer, nullable=False)
     questoes_corretas = db.Column(db.Integer, nullable=False)
 
-    """ 
-    vem do front
+    """
+    Lista de respostas corrigidas pelo servidor (app/validators.py):
     {
-    question_id: questao.id,   // Ex: 1
-    subject: questao.materia,         // Ex: a matéria da questão
-    selected_option: choice, // Ex: "a"
-    is_correct: acertou   // ou false (calculado no front-end se acertou ou errou)
+    question_id: 1,          // id da questão na edição
+    subject: "etica",        // matéria, tirada do gabarito do servidor
+    selected_option: "a",    // alternativa marcada pelo aluno
+    is_correct: true         // calculado com o gabarito do servidor
     };
-    
     """
     respostas_marcadas = db.Column(db.JSON, nullable=False)
     data_envio = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)

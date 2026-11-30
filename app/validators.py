@@ -1,5 +1,7 @@
 import re
 
+from app.gabaritos import gabarito_da_edicao, resposta_correta
+
 EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 MIN_SENHA = 8
 MAX_SENHA = 128
@@ -41,43 +43,80 @@ def _inteiro(valor):
     return type(valor) is int
 
 
-def _validar_resposta(resposta):
-    """Valida uma resposta individual. Retorna (normalizada, None) ou (None, erro)."""
-    if not isinstance(resposta, dict):
-        return None, "Lista de respostas inválida."
-    question_id = resposta.get("question_id")
-    materia = resposta.get("subject")
-    opcao = resposta.get("selected_option")
-    correta = resposta.get("is_correct")
-    if not _inteiro(question_id) or not 0 < question_id <= 100_000:
-        return None, "Identificador de questão inválido."
-    if not isinstance(materia, str) or not 0 < len(materia) <= 80:
-        return None, "Matéria da questão inválida."
-    if not isinstance(opcao, str) or opcao.lower() not in OPCOES_VALIDAS:
-        return None, "Alternativa marcada inválida."
-    if not isinstance(correta, bool):
-        return None, "Resultado da questão inválido."
-    return {
-        "question_id": question_id,
-        "subject": materia,
-        "selected_option": opcao.lower(),
-        "is_correct": correta,
-    }, None
+def validar_simulado(dados):
+    """Valida o payload de /api/simulados/salvar e corrige as respostas.
 
+    A correção usa o gabarito do servidor: "score", "is_correct" e "subject"
+    enviados pelo cliente são ignorados, para que a nota não possa ser forjada.
 
-def _edicao_valida(edicao):
+    Retorna (campos_normalizados, None) ou (None, mensagem_de_erro).
+    """
+    if not isinstance(dados, dict):
+        return None, "Dados do simulado incompletos."
+
+    obrigatorios = {"edition", "total_questions", "answers"}
+    if not obrigatorios.issubset(dados):
+        return None, "Dados do simulado incompletos."
+
+    edicao = dados["edition"]
     if isinstance(edicao, str) and edicao.isdigit():
         edicao = int(edicao)
     if not _inteiro(edicao) or not MIN_EDICAO <= edicao <= MAX_EDICAO:
-        return None
-    return edicao
+        return None, "Edição do exame inválida."
+    gabarito = gabarito_da_edicao(edicao)
+    if gabarito is None:
+        return None, "Edição do exame inválida."
+
+    total = dados["total_questions"]
+    respostas = dados["answers"]
+    if (
+        not _inteiro(total)
+        or not 1 <= total <= min(MAX_QUESTOES_SIMULADO, len(gabarito))
+    ):
+        return None, "Quantidade de questões inválida."
+    if not isinstance(respostas, list) or len(respostas) > total:
+        return None, "Lista de respostas inválida."
+
+    normalizadas = []
+    acertos = 0
+    vistas = set()
+    for resposta in respostas:
+        if not isinstance(resposta, dict):
+            return None, "Lista de respostas inválida."
+        question_id = resposta.get("question_id")
+        opcao = resposta.get("selected_option")
+        if not _inteiro(question_id) or question_id not in gabarito:
+            return None, "Identificador de questão inválido."
+        if question_id in vistas:
+            return None, "Questão repetida na lista de respostas."
+        vistas.add(question_id)
+        if not isinstance(opcao, str) or opcao.lower() not in OPCOES_VALIDAS:
+            return None, "Alternativa marcada inválida."
+        questao = gabarito[question_id]
+        opcao = opcao.lower()
+        correta = resposta_correta(questao, opcao)
+        acertos += correta
+        normalizadas.append({
+            "question_id": question_id,
+            "subject": questao["materia"],
+            "selected_option": opcao,
+            "is_correct": correta,
+        })
+
+    return {
+        "edicao_prova": edicao,
+        "questoes_totais": total,
+        "questoes_corretas": acertos,
+        "respostas_marcadas": normalizadas,
+    }, None
 
 
 def validar_respostas_revisao(dados):
-    """Valida o payload de /api/revisao/salvar.
+    """Valida e corrige o payload de /api/revisao/salvar.
 
     Cada resposta traz a própria edição, porque uma sessão de revisão
-    mistura questões de exames diferentes.
+    mistura questões de exames diferentes. Assim como no simulado, a
+    correção e a matéria vêm do gabarito do servidor.
     Retorna (lista_normalizada, None) ou (None, mensagem_de_erro).
     """
     if not isinstance(dados, dict) or not isinstance(dados.get("answers"), list):
@@ -87,59 +126,32 @@ def validar_respostas_revisao(dados):
         return None, "Quantidade de questões inválida."
 
     normalizadas = []
+    vistas = set()
     for resposta in respostas:
-        normalizada, erro = _validar_resposta(resposta)
-        if erro:
-            return None, erro
-        edicao = _edicao_valida(resposta.get("edition"))
-        if edicao is None:
+        if not isinstance(resposta, dict):
+            return None, "Lista de respostas inválida."
+        edicao = resposta.get("edition")
+        if isinstance(edicao, str) and edicao.isdigit():
+            edicao = int(edicao)
+        gabarito = gabarito_da_edicao(edicao) if _inteiro(edicao) else None
+        if gabarito is None:
             return None, "Edição do exame inválida."
-        normalizada["edition"] = edicao
-        normalizadas.append(normalizada)
+        question_id = resposta.get("question_id")
+        if not _inteiro(question_id) or question_id not in gabarito:
+            return None, "Identificador de questão inválido."
+        if (edicao, question_id) in vistas:
+            return None, "Questão repetida na lista de respostas."
+        vistas.add((edicao, question_id))
+        opcao = resposta.get("selected_option")
+        if not isinstance(opcao, str) or opcao.lower() not in OPCOES_VALIDAS:
+            return None, "Alternativa marcada inválida."
+        questao = gabarito[question_id]
+        opcao = opcao.lower()
+        normalizadas.append({
+            "edition": edicao,
+            "question_id": question_id,
+            "subject": questao["materia"],
+            "selected_option": opcao,
+            "is_correct": resposta_correta(questao, opcao),
+        })
     return normalizadas, None
-
-
-def validar_simulado(dados):
-    """Valida o payload de /api/simulados/salvar.
-
-    Retorna (campos_normalizados, None) ou (None, mensagem_de_erro).
-    """
-    if not isinstance(dados, dict):
-        return None, "Dados do simulado incompletos."
-
-    obrigatorios = {"edition", "total_questions", "score", "answers"}
-    if not obrigatorios.issubset(dados):
-        return None, "Dados do simulado incompletos."
-
-    edicao = _edicao_valida(dados["edition"])
-    if edicao is None:
-        return None, "Edição do exame inválida."
-
-    total = dados["total_questions"]
-    pontuacao = dados["score"]
-    respostas = dados["answers"]
-    if not _inteiro(total) or not 1 <= total <= MAX_QUESTOES_SIMULADO:
-        return None, "Quantidade de questões inválida."
-    if not _inteiro(pontuacao) or not 0 <= pontuacao <= total:
-        return None, "Pontuação inválida."
-    if not isinstance(respostas, list) or len(respostas) > total:
-        return None, "Lista de respostas inválida."
-
-    normalizadas = []
-    acertos = 0
-    for resposta in respostas:
-        normalizada, erro = _validar_resposta(resposta)
-        if erro:
-            return None, erro
-        acertos += normalizada["is_correct"]
-        normalizadas.append(normalizada)
-
-    if acertos != pontuacao:
-        return None, "A pontuação não confere com as respostas enviadas."
-
-    return {
-        "edicao_prova": edicao,
-        "questoes_totais": total,
-        "questoes_corretas": pontuacao,
-        "respostas_marcadas": normalizadas,
-    }, None

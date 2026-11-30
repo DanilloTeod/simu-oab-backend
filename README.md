@@ -16,7 +16,7 @@ API REST para cadastro e autenticação de estudantes e persistência dos result
 - Permissões de administrador persistidas no banco de dados.
 - Criação das tabelas SQLite durante a inicialização da aplicação.
 
-As questões do exame **não** são servidas por esta API: o frontend carrega os arquivos JSON de questões localmente.
+As questões do exame **não** são servidas por esta API: o frontend carrega os arquivos JSON de questões localmente. O backend guarda apenas o gabarito (`app/data/gabaritos.json`) para corrigir os simulados no servidor.
 
 ## Requisitos
 
@@ -198,16 +198,33 @@ Rota protegida. Envie o cabeçalho `Authorization: Bearer <jwt>` e os dados usad
 }
 ```
 
-O resultado fica associado ao estudante identificado pelo token. Resposta `201`:
+`score`, `subject` e `is_correct` são opcionais e **ignorados**: o servidor corrige cada resposta com o próprio gabarito, para que a nota não possa ser forjada pelo navegador. Questões anuladas valem ponto para qualquer alternativa, como na OAB.
+
+O resultado fica associado ao estudante identificado pelo token. Resposta `201`, com a nota e as respostas já corrigidas:
 
 ```json
 {
   "mensagem": "Simulado salvo com sucesso!",
-  "resultado_id": 1
+  "resultado_id": 1,
+  "score": 1,
+  "total_questions": 25,
+  "answers": [
+    {"question_id": 1, "subject": "etica", "selected_option": "a", "is_correct": true}
+  ]
 }
 ```
 
-O servidor valida o payload: `edition` entre 1 e 200, `total_questions` entre 1 e 80, `score` entre 0 e o total e igual ao número de respostas com `is_correct: true`, no máximo uma resposta por questão do total, alternativas `a`–`d` e corpo de até 256 KB. Payloads inválidos retornam `400`. Limite de 30 salvamentos por hora.
+O servidor valida o payload: `edition` precisa ter gabarito em `app/data/gabaritos.json`, `total_questions` entre 1 e o número de questões da edição (máximo 80), cada `question_id` precisa existir na edição e aparecer uma vez só, no máximo uma resposta por questão do total, alternativas `a`–`d` e corpo de até 256 KB. Payloads inválidos retornam `400`. Limite de 30 salvamentos por hora.
+
+#### Atualizar o gabarito
+
+Ao adicionar uma edição ou corrigir um gabarito no frontend, gere o arquivo de novo e faça commit dele:
+
+```bash
+python scripts/gerar_gabaritos.py ../simu-oab/public/data
+```
+
+Uma edição que não estiver no arquivo é recusada com `400` ao salvar.
 
 Sem token válido, a extensão JWT rejeita a requisição. O registro contém edição, quantidade total de questões, pontuação, respostas marcadas e data de envio.
 
@@ -221,7 +238,7 @@ Rota protegida do modo "revisar erros". Lista as questões cuja tentativa mais r
 
 ### `POST /api/revisao/salvar`
 
-Rota protegida. Recebe `{"answers": [...]}` com até 80 respostas no mesmo formato do simulado, mais a `edition` de cada questão (a revisão mistura edições). As respostas ficam na tabela `resposta_revisao`: não contam como simulado concluído nem entram no gráfico de evolução, mas acertar uma questão aqui a tira da lista de erros.
+Rota protegida. Recebe `{"answers": [...]}` com até 80 respostas, cada uma com `edition`, `question_id` e `selected_option` (a revisão mistura edições). A correção e a matéria vêm do gabarito do servidor, como no simulado. As respostas ficam na tabela `resposta_revisao`: não contam como simulado concluído nem entram no gráfico de evolução, mas acertar uma questão aqui a tira da lista de erros.
 
 ### `GET /api/simulados/historico`
 

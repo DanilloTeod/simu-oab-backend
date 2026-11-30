@@ -36,7 +36,10 @@ def salvar_simulado():
         db.session.add(dados_simulado) # coloca na fila de salvamentos do db
         db.session.commit()
         return jsonify({"mensagem": "Simulado salvo com sucesso!",
-                        "resultado_id": dados_simulado.id
+                        "resultado_id": dados_simulado.id,
+                        "score": dados_simulado.questoes_corretas,
+                        "total_questions": dados_simulado.questoes_totais,
+                        "answers": dados_simulado.respostas_marcadas,
                         }), 201
 
     except Exception:

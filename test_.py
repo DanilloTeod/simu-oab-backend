@@ -10,7 +10,7 @@ from itsdangerous import URLSafeTimedSerializer
 
 from app import create_app
 from app.extensions import db
-from app.models import Estudante, Presenca, ResultadoSimulado
+from app.models import Estudante, Presenca, RespostaRevisao, ResultadoSimulado
 from app.routes import auth
 
 
@@ -845,7 +845,7 @@ def _payload_simulado(**mudancas):
         "answers": [
             {"question_id": 1, "subject": "civil",
              "selected_option": "a", "is_correct": True},
-            {"question_id": 2, "subject": "penal",
+            {"question_id": 30, "subject": "penal",
              "selected_option": "b", "is_correct": False},
         ],
     }
@@ -854,16 +854,15 @@ def _payload_simulado(**mudancas):
 
 
 @pytest.mark.parametrize("mudancas", [
-    {"score": 99},
-    {"score": -1},
-    {"score": True},
     {"total_questions": 0},
     {"total_questions": 1000},
     {"edition": "abc"},
     {"edition": 0},
     {"answers": "texto"},
     {"answers": [{"question_id": 1}]},
-    {"score": 2},  # não confere com is_correct
+    {"edition": 38},  # edição sem gabarito no servidor
+    {"answers": [{"question_id": 81, "selected_option": "a"}]},
+    {"answers": [{"question_id": 1, "selected_option": "a"}] * 2},
     {"answers": [{"question_id": 1, "subject": "civil",
                   "selected_option": "z", "is_correct": True}] * 2},
 ])
@@ -909,7 +908,8 @@ def test_estatisticas_agregam_por_materia_e_evolucao(client, app):
     assert dados["overall_accuracy"] == 66.7
     materias = {item["subject"]: item for item in dados["subjects"]}
     assert materias["etica"]["accuracy"] == 100
-    assert materias["penal"]["accuracy"] == 0
+    assert materias["administrativo"]["accuracy"] == 0
+    assert "penal" not in materias  # matéria vem do gabarito, não do cliente
     assert len(dados["evolution"]) == 2
     assert dados["evolution"][-1]["percentage"] == 50
 
@@ -968,22 +968,28 @@ def _salvar(client, headers, **mudancas):
     assert resposta.status_code == 201
 
 
+def _revisar(client, headers, *respostas):
+    return client.post("/api/revisao/salvar", headers=headers, json={
+        "answers": [
+            {"edition": edicao, "question_id": qid, "selected_option": opcao}
+            for edicao, qid, opcao in respostas
+        ],
+    })
+
+
 def test_revisao_lista_questoes_erradas_priorizando_materia_fraca(client, app):
     token = token_para(app, app.config["TEST_STUDENT_ID"])
     headers = {"Authorization": f"Bearer {token}"}
-    # Ed. 45: acerta civil Q1, erra penal Q2.
+    # Ed. 45: acerta Q1 (ética) e erra Q30 (administrativo, gabarito "d").
     _salvar(client, headers)
-    # Ed. 46: erra civil Q3 e acerta penal Q4 (penal fica 50%, civil 50%)...
-    _salvar(client, headers, edition=46, score=1, answers=[
-        {"question_id": 3, "subject": "civil",
-         "selected_option": "c", "is_correct": False},
-        {"question_id": 4, "subject": "penal",
-         "selected_option": "d", "is_correct": True},
+    # Ed. 46: erra Q1 (ética, gabarito "c") e acerta Q31 (administrativo).
+    _salvar(client, headers, edition=46, answers=[
+        {"question_id": 1, "selected_option": "a"},
+        {"question_id": 31, "selected_option": "a"},
     ])
-    # ...e erra penal Q2 da 45 de novo numa nova tentativa (penal fica 33%).
-    _salvar(client, headers, total_questions=1, score=0, answers=[
-        {"question_id": 2, "subject": "penal",
-         "selected_option": "c", "is_correct": False},
+    # Erra de novo a Q30 da 45: administrativo fica com 1/3 e ética com 2/3.
+    _salvar(client, headers, total_questions=1, answers=[
+        {"question_id": 30, "selected_option": "c"},
     ])
 
     resposta = client.get("/api/revisao/erros", headers=headers)
@@ -992,14 +998,14 @@ def test_revisao_lista_questoes_erradas_priorizando_materia_fraca(client, app):
     assert resposta.status_code == 200
     assert dados["total_pending"] == 2
     assert [(q["edition"], q["question_id"]) for q in dados["questions"]] == [
-        (45, 2), (46, 3),
+        (45, 30), (46, 1),
     ]
     primeira = dados["questions"][0]
-    assert primeira["subject"] == "penal"
+    assert primeira["subject"] == "administrativo"
     assert primeira["times_wrong"] == 2
     assert primeira["last_selected_option"] == "c"
     assert primeira["last_wrong_at"]
-    assert [m["subject"] for m in dados["subjects"]] == ["penal", "civil"]
+    assert [m["subject"] for m in dados["subjects"]] == ["administrativo", "etica"]
     assert dados["subjects"][0]["pending"] == 1
 
 
@@ -1008,10 +1014,7 @@ def test_acertar_na_revisao_tira_questao_da_fila(client, app):
     headers = {"Authorization": f"Bearer {token}"}
     _salvar(client, headers)
 
-    resposta = client.post("/api/revisao/salvar", headers=headers, json={
-        "answers": [{"edition": 45, "question_id": 2, "subject": "penal",
-                     "selected_option": "C", "is_correct": True}],
-    })
+    resposta = _revisar(client, headers, (45, 30, "D"))
     assert resposta.status_code == 201
     assert resposta.get_json()["correct"] == 1
 
@@ -1024,13 +1027,25 @@ def test_acertar_na_revisao_tira_questao_da_fila(client, app):
     assert estatisticas["completed_simulations"] == 2
 
     # Errar de novo na revisão devolve a questão para a fila.
-    client.post("/api/revisao/salvar", headers=headers, json={
-        "answers": [{"edition": 45, "question_id": 2, "subject": "penal",
-                     "selected_option": "a", "is_correct": False}],
-    })
+    _revisar(client, headers, (45, 30, "a"))
     dados = client.get("/api/revisao/erros", headers=headers).get_json()
     assert dados["total_pending"] == 1
     assert dados["questions"][0]["times_wrong"] == 2
+
+
+def test_revisao_corrige_com_gabarito_do_servidor(client, app):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    headers = {"Authorization": f"Bearer {token}"}
+    resposta = client.post("/api/revisao/salvar", headers=headers, json={
+        "answers": [{"edition": 45, "question_id": 30, "subject": "penal",
+                     "selected_option": "a", "is_correct": True}],
+    })
+    assert resposta.status_code == 201
+    assert resposta.get_json()["correct"] == 0
+    with app.app_context():
+        salva = RespostaRevisao.query.one()
+        assert salva.acertou is False
+        assert salva.materia == "administrativo"
 
 
 @pytest.mark.parametrize("payload", [
@@ -1038,14 +1053,12 @@ def test_acertar_na_revisao_tira_questao_da_fila(client, app):
     {},
     {"answers": []},
     {"answers": "texto"},
-    {"answers": [{"question_id": 2, "subject": "penal",
-                  "selected_option": "a", "is_correct": True}]},
-    {"answers": [{"edition": 0, "question_id": 2, "subject": "penal",
-                  "selected_option": "a", "is_correct": True}]},
-    {"answers": [{"edition": 45, "question_id": 2, "subject": "penal",
-                  "selected_option": "z", "is_correct": True}]},
-    {"answers": [{"edition": 45, "question_id": 2, "subject": "penal",
-                  "selected_option": "a", "is_correct": True}] * 81},
+    {"answers": [{"question_id": 2, "selected_option": "a"}]},
+    {"answers": [{"edition": 0, "question_id": 2, "selected_option": "a"}]},
+    {"answers": [{"edition": 30, "question_id": 2, "selected_option": "a"}]},
+    {"answers": [{"edition": 45, "question_id": 81, "selected_option": "a"}]},
+    {"answers": [{"edition": 45, "question_id": 2, "selected_option": "z"}]},
+    {"answers": [{"edition": 45, "question_id": 2, "selected_option": "a"}] * 2},
 ])
 def test_salvar_revisao_rejeita_payload_invalido(client, app, payload):
     token = token_para(app, app.config["TEST_STUDENT_ID"])
@@ -1067,3 +1080,84 @@ def test_revisao_exige_login_e_isola_alunos(client, app):
     admin = {"Authorization": f"Bearer {token_para(app, app.config['TEST_ADMIN_ID'])}"}
     dados = client.get("/api/revisao/erros", headers=admin).get_json()
     assert dados["total_pending"] == 0
+
+
+def test_salvar_simulado_corrige_com_gabarito_do_servidor(client, app):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    # Cliente tenta forjar: diz que acertou tudo, mas Q30 é "d" e Q40 é "a".
+    resposta = client.post(
+        "/api/simulados/salvar",
+        json={
+            "edition": 45,
+            "total_questions": 3,
+            "score": 3,
+            "answers": [
+                {"question_id": 1, "subject": "civil",
+                 "selected_option": "A", "is_correct": True},
+                {"question_id": 30, "subject": "civil",
+                 "selected_option": "b", "is_correct": True},
+                {"question_id": 40, "subject": "civil",
+                 "selected_option": "c", "is_correct": True},
+            ],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resposta.status_code == 201
+    dados = resposta.get_json()
+    assert dados["score"] == 1
+    assert [r["is_correct"] for r in dados["answers"]] == [True, False, False]
+    assert [r["subject"] for r in dados["answers"]] == [
+        "etica", "administrativo", "civil",
+    ]
+    with app.app_context():
+        salvo = db.session.get(ResultadoSimulado, dados["resultado_id"])
+        assert salvo.questoes_corretas == 1
+        assert salvo.respostas_marcadas == dados["answers"]
+
+
+def test_salvar_simulado_aceita_payload_sem_score_e_is_correct(client, app):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    resposta = client.post(
+        "/api/simulados/salvar",
+        json={
+            "edition": "45",
+            "total_questions": 80,
+            "answers": [{"question_id": 1, "selected_option": "a"}],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resposta.status_code == 201
+    assert resposta.get_json()["score"] == 1
+
+
+@pytest.mark.parametrize("opcao", ["a", "b", "c", "d"])
+def test_questao_anulada_vale_ponto_para_qualquer_alternativa(
+    client, app, opcao,
+):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    resposta = client.post(
+        "/api/simulados/salvar",
+        json={
+            "edition": 40,  # questão 5 da 40ª edição foi anulada
+            "total_questions": 1,
+            "answers": [{"question_id": 5, "selected_option": opcao}],
+        },
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resposta.status_code == 201
+    assert resposta.get_json()["score"] == 1
+
+
+def test_gabarito_do_servidor_cobre_edicoes_e_anuladas():
+    from app.gabaritos import carregar_gabaritos
+
+    gabaritos = carregar_gabaritos()
+    assert sorted(gabaritos) == list(range(39, 48))
+    assert all(len(questoes) == 80 for questoes in gabaritos.values())
+    assert gabaritos[40][5]["correta"] is None
+    assert gabaritos[42][43]["correta"] is None
+    assert gabaritos[47][47]["correta"] is None
+    assert gabaritos[45][1] == {"correta": "a", "materia": "etica"}
