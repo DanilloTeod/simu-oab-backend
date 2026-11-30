@@ -215,6 +215,14 @@ Sem token válido, a extensão JWT rejeita a requisição. O registro contém ed
 
 Rota protegida. Agrega os simulados do estudante autenticado: `completed_simulations`, `questions_answered`, `correct_answers`, `overall_accuracy` (%), `subjects` (lista com `subject`, `answered`, `correct`, `accuracy`, do melhor para o pior) e `evolution` (últimos 20 simulados com `percentage`).
 
+### `GET /api/revisao/erros`
+
+Rota protegida do modo "revisar erros". Lista as questões cuja tentativa mais recente (somando simulados e revisões) está errada: `total_pending`, `subjects` (`subject`, `pending`, `accuracy`, da matéria mais fraca para a mais forte) e `questions` (`edition`, `question_id`, `subject`, `times_wrong`, `last_selected_option`, `last_wrong_at`), priorizando matérias com menor taxa de acerto, depois as questões erradas mais vezes.
+
+### `POST /api/revisao/salvar`
+
+Rota protegida. Recebe `{"answers": [...]}` com até 80 respostas no mesmo formato do simulado, mais a `edition` de cada questão (a revisão mistura edições). As respostas ficam na tabela `resposta_revisao`: não contam como simulado concluído nem entram no gráfico de evolução, mas acertar uma questão aqui a tira da lista de erros.
+
 ### `GET /api/simulados/historico`
 
 Aceita `page` (padrão `1`) e `per_page` (padrão `20`, máximo `100`). O corpo da
@@ -271,6 +279,7 @@ O cliente da API está em [`src/js/api.js`](../simu-oab-frontend/src/js/api.js).
 | Renovar atividade da sessão autenticada | `POST /api/sessao/atividade` |
 | Salvar resultado | `POST /api/simulados/salvar` |
 | Consultar histórico | `GET /api/simulados/historico` |
+| Revisar erros | `GET /api/revisao/erros` e `POST /api/revisao/salvar` |
 | Registrar presença | `POST /api/presenca` |
 | Painel administrativo | `GET /api/admin/dashboard` |
 

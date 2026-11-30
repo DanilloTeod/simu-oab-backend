@@ -957,3 +957,113 @@ def test_login_tem_rate_limit_por_email(monkeypatch):
 
     assert all(r.status_code == 401 for r in respostas[:8])
     assert respostas[-1].status_code == 429
+
+
+def _salvar(client, headers, **mudancas):
+    resposta = client.post(
+        "/api/simulados/salvar",
+        json=_payload_simulado(**mudancas),
+        headers=headers,
+    )
+    assert resposta.status_code == 201
+
+
+def test_revisao_lista_questoes_erradas_priorizando_materia_fraca(client, app):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    headers = {"Authorization": f"Bearer {token}"}
+    # Ed. 45: acerta civil Q1, erra penal Q2.
+    _salvar(client, headers)
+    # Ed. 46: erra civil Q3 e acerta penal Q4 (penal fica 50%, civil 50%)...
+    _salvar(client, headers, edition=46, score=1, answers=[
+        {"question_id": 3, "subject": "civil",
+         "selected_option": "c", "is_correct": False},
+        {"question_id": 4, "subject": "penal",
+         "selected_option": "d", "is_correct": True},
+    ])
+    # ...e erra penal Q2 da 45 de novo numa nova tentativa (penal fica 33%).
+    _salvar(client, headers, total_questions=1, score=0, answers=[
+        {"question_id": 2, "subject": "penal",
+         "selected_option": "c", "is_correct": False},
+    ])
+
+    resposta = client.get("/api/revisao/erros", headers=headers)
+    dados = resposta.get_json()
+
+    assert resposta.status_code == 200
+    assert dados["total_pending"] == 2
+    assert [(q["edition"], q["question_id"]) for q in dados["questions"]] == [
+        (45, 2), (46, 3),
+    ]
+    primeira = dados["questions"][0]
+    assert primeira["subject"] == "penal"
+    assert primeira["times_wrong"] == 2
+    assert primeira["last_selected_option"] == "c"
+    assert primeira["last_wrong_at"]
+    assert [m["subject"] for m in dados["subjects"]] == ["penal", "civil"]
+    assert dados["subjects"][0]["pending"] == 1
+
+
+def test_acertar_na_revisao_tira_questao_da_fila(client, app):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    headers = {"Authorization": f"Bearer {token}"}
+    _salvar(client, headers)
+
+    resposta = client.post("/api/revisao/salvar", headers=headers, json={
+        "answers": [{"edition": 45, "question_id": 2, "subject": "penal",
+                     "selected_option": "C", "is_correct": True}],
+    })
+    assert resposta.status_code == 201
+    assert resposta.get_json()["correct"] == 1
+
+    dados = client.get("/api/revisao/erros", headers=headers).get_json()
+    assert dados["total_pending"] == 0
+    assert dados["questions"] == []
+
+    # A revisão não conta como simulado concluído.
+    estatisticas = client.get("/api/estatisticas", headers=headers).get_json()
+    assert estatisticas["completed_simulations"] == 2
+
+    # Errar de novo na revisão devolve a questão para a fila.
+    client.post("/api/revisao/salvar", headers=headers, json={
+        "answers": [{"edition": 45, "question_id": 2, "subject": "penal",
+                     "selected_option": "a", "is_correct": False}],
+    })
+    dados = client.get("/api/revisao/erros", headers=headers).get_json()
+    assert dados["total_pending"] == 1
+    assert dados["questions"][0]["times_wrong"] == 2
+
+
+@pytest.mark.parametrize("payload", [
+    None,
+    {},
+    {"answers": []},
+    {"answers": "texto"},
+    {"answers": [{"question_id": 2, "subject": "penal",
+                  "selected_option": "a", "is_correct": True}]},
+    {"answers": [{"edition": 0, "question_id": 2, "subject": "penal",
+                  "selected_option": "a", "is_correct": True}]},
+    {"answers": [{"edition": 45, "question_id": 2, "subject": "penal",
+                  "selected_option": "z", "is_correct": True}]},
+    {"answers": [{"edition": 45, "question_id": 2, "subject": "penal",
+                  "selected_option": "a", "is_correct": True}] * 81},
+])
+def test_salvar_revisao_rejeita_payload_invalido(client, app, payload):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    resposta = client.post(
+        "/api/revisao/salvar",
+        json=payload,
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert resposta.status_code == 400
+
+
+def test_revisao_exige_login_e_isola_alunos(client, app):
+    assert client.get("/api/revisao/erros").status_code == 401
+    assert client.post("/api/revisao/salvar", json={}).status_code == 401
+
+    aluna = {"Authorization": f"Bearer {token_para(app, app.config['TEST_STUDENT_ID'])}"}
+    _salvar(client, aluna)
+
+    admin = {"Authorization": f"Bearer {token_para(app, app.config['TEST_ADMIN_ID'])}"}
+    dados = client.get("/api/revisao/erros", headers=admin).get_json()
+    assert dados["total_pending"] == 0

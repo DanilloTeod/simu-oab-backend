@@ -41,6 +41,64 @@ def _inteiro(valor):
     return type(valor) is int
 
 
+def _validar_resposta(resposta):
+    """Valida uma resposta individual. Retorna (normalizada, None) ou (None, erro)."""
+    if not isinstance(resposta, dict):
+        return None, "Lista de respostas inválida."
+    question_id = resposta.get("question_id")
+    materia = resposta.get("subject")
+    opcao = resposta.get("selected_option")
+    correta = resposta.get("is_correct")
+    if not _inteiro(question_id) or not 0 < question_id <= 100_000:
+        return None, "Identificador de questão inválido."
+    if not isinstance(materia, str) or not 0 < len(materia) <= 80:
+        return None, "Matéria da questão inválida."
+    if not isinstance(opcao, str) or opcao.lower() not in OPCOES_VALIDAS:
+        return None, "Alternativa marcada inválida."
+    if not isinstance(correta, bool):
+        return None, "Resultado da questão inválido."
+    return {
+        "question_id": question_id,
+        "subject": materia,
+        "selected_option": opcao.lower(),
+        "is_correct": correta,
+    }, None
+
+
+def _edicao_valida(edicao):
+    if isinstance(edicao, str) and edicao.isdigit():
+        edicao = int(edicao)
+    if not _inteiro(edicao) or not MIN_EDICAO <= edicao <= MAX_EDICAO:
+        return None
+    return edicao
+
+
+def validar_respostas_revisao(dados):
+    """Valida o payload de /api/revisao/salvar.
+
+    Cada resposta traz a própria edição, porque uma sessão de revisão
+    mistura questões de exames diferentes.
+    Retorna (lista_normalizada, None) ou (None, mensagem_de_erro).
+    """
+    if not isinstance(dados, dict) or not isinstance(dados.get("answers"), list):
+        return None, "Lista de respostas inválida."
+    respostas = dados["answers"]
+    if not 1 <= len(respostas) <= MAX_QUESTOES_SIMULADO:
+        return None, "Quantidade de questões inválida."
+
+    normalizadas = []
+    for resposta in respostas:
+        normalizada, erro = _validar_resposta(resposta)
+        if erro:
+            return None, erro
+        edicao = _edicao_valida(resposta.get("edition"))
+        if edicao is None:
+            return None, "Edição do exame inválida."
+        normalizada["edition"] = edicao
+        normalizadas.append(normalizada)
+    return normalizadas, None
+
+
 def validar_simulado(dados):
     """Valida o payload de /api/simulados/salvar.
 
@@ -53,10 +111,8 @@ def validar_simulado(dados):
     if not obrigatorios.issubset(dados):
         return None, "Dados do simulado incompletos."
 
-    edicao = dados["edition"]
-    if isinstance(edicao, str) and edicao.isdigit():
-        edicao = int(edicao)
-    if not _inteiro(edicao) or not MIN_EDICAO <= edicao <= MAX_EDICAO:
+    edicao = _edicao_valida(dados["edition"])
+    if edicao is None:
         return None, "Edição do exame inválida."
 
     total = dados["total_questions"]
@@ -72,27 +128,11 @@ def validar_simulado(dados):
     normalizadas = []
     acertos = 0
     for resposta in respostas:
-        if not isinstance(resposta, dict):
-            return None, "Lista de respostas inválida."
-        question_id = resposta.get("question_id")
-        materia = resposta.get("subject")
-        opcao = resposta.get("selected_option")
-        correta = resposta.get("is_correct")
-        if not _inteiro(question_id) or not 0 < question_id <= 100_000:
-            return None, "Identificador de questão inválido."
-        if not isinstance(materia, str) or not 0 < len(materia) <= 80:
-            return None, "Matéria da questão inválida."
-        if not isinstance(opcao, str) or opcao.lower() not in OPCOES_VALIDAS:
-            return None, "Alternativa marcada inválida."
-        if not isinstance(correta, bool):
-            return None, "Resultado da questão inválido."
-        acertos += correta
-        normalizadas.append({
-            "question_id": question_id,
-            "subject": materia,
-            "selected_option": opcao.lower(),
-            "is_correct": correta,
-        })
+        normalizada, erro = _validar_resposta(resposta)
+        if erro:
+            return None, erro
+        acertos += normalizada["is_correct"]
+        normalizadas.append(normalizada)
 
     if acertos != pontuacao:
         return None, "A pontuação não confere com as respostas enviadas."
