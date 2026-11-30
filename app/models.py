@@ -67,3 +67,20 @@ class Presenca(db.Model):
         default=lambda: datetime.now(timezone.utc),
         index=True,
     )
+
+
+class RespostaRevisao(db.Model):
+    """Resposta dada no modo "revisar erros".
+
+    Fica separada de ResultadoSimulado para não contar como simulado
+    concluído nem distorcer o gráfico de evolução, mas entra no cálculo
+    de quais questões ainda estão pendentes de revisão.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    estudante_id = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=False, index=True)
+    edicao_prova = db.Column(db.Integer, nullable=False)
+    question_id = db.Column(db.Integer, nullable=False)
+    materia = db.Column(db.String(80), nullable=False)
+    alternativa_marcada = db.Column(db.String(1), nullable=False)
+    acertou = db.Column(db.Boolean, nullable=False)
+    data_envio = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)

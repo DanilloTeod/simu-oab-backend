@@ -109,3 +109,49 @@ def validar_simulado(dados):
         "questoes_corretas": acertos,
         "respostas_marcadas": normalizadas,
     }, None
+
+
+def validar_respostas_revisao(dados):
+    """Valida e corrige o payload de /api/revisao/salvar.
+
+    Cada resposta traz a própria edição, porque uma sessão de revisão
+    mistura questões de exames diferentes. Assim como no simulado, a
+    correção e a matéria vêm do gabarito do servidor.
+    Retorna (lista_normalizada, None) ou (None, mensagem_de_erro).
+    """
+    if not isinstance(dados, dict) or not isinstance(dados.get("answers"), list):
+        return None, "Lista de respostas inválida."
+    respostas = dados["answers"]
+    if not 1 <= len(respostas) <= MAX_QUESTOES_SIMULADO:
+        return None, "Quantidade de questões inválida."
+
+    normalizadas = []
+    vistas = set()
+    for resposta in respostas:
+        if not isinstance(resposta, dict):
+            return None, "Lista de respostas inválida."
+        edicao = resposta.get("edition")
+        if isinstance(edicao, str) and edicao.isdigit():
+            edicao = int(edicao)
+        gabarito = gabarito_da_edicao(edicao) if _inteiro(edicao) else None
+        if gabarito is None:
+            return None, "Edição do exame inválida."
+        question_id = resposta.get("question_id")
+        if not _inteiro(question_id) or question_id not in gabarito:
+            return None, "Identificador de questão inválido."
+        if (edicao, question_id) in vistas:
+            return None, "Questão repetida na lista de respostas."
+        vistas.add((edicao, question_id))
+        opcao = resposta.get("selected_option")
+        if not isinstance(opcao, str) or opcao.lower() not in OPCOES_VALIDAS:
+            return None, "Alternativa marcada inválida."
+        questao = gabarito[question_id]
+        opcao = opcao.lower()
+        normalizadas.append({
+            "edition": edicao,
+            "question_id": question_id,
+            "subject": questao["materia"],
+            "selected_option": opcao,
+            "is_correct": resposta_correta(questao, opcao),
+        })
+    return normalizadas, None
