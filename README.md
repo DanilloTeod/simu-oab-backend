@@ -4,7 +4,7 @@ API REST para cadastro e autenticação de estudantes e persistência dos result
 
 ## Funcionalidades
 
-- Cadastro de estudantes com senha armazenada como hash.
+- Cadastro de estudantes com confirmação por código enviado por email e senha armazenada como hash.
 - Login com Google (ID token conferido no servidor).
 - Login e emissão de token JWT com validade técnica de 8 horas (renovado durante o uso) e expiração por uma hora sem atividade.
 - Consulta do perfil do estudante autenticado.
@@ -54,12 +54,14 @@ JWT_SECRET_KEY=<cole-aqui-o-valor-aleatorio-gerado>
 DATABASE_URL=sqlite:///banco_dados.db
 FRONTEND_ORIGINS=http://localhost:5173,https://simu-oab.vercel.app
 RATELIMIT_STORAGE_URI=memory://
+# Email: use as variáveis SMTP_* (ex.: Gmail com senha de app) OU BREVO_API_KEY
+BREVO_API_KEY=
 SMTP_HOST=smtp.example.com
 SMTP_PORT=587
 SMTP_USERNAME=usuario-smtp
 SMTP_PASSWORD=senha-smtp
 SMTP_USE_TLS=true
-MAIL_FROM=noreply@example.com
+MAIL_FROM=Simulado OAB <noreply@example.com>
 FRONTEND_URL=https://simu-oab.vercel.app
 ```
 
@@ -72,7 +74,12 @@ mas não compartilha contadores entre processos e perde os contadores ao reinici
 Configure Redis ou outro armazenamento compartilhado no deploy com múltiplos
 workers. Atrás de proxy reverso (ex.: PythonAnywhere), defina `TRUSTED_PROXIES=1` para que o limite use o IP real do cliente; deixe `0` se o app for exposto diretamente.
 
-O envio da recuperação de senha usa `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` e `MAIL_FROM`; `SMTP_PORT` assume `587` e `SMTP_USE_TLS` assume `true` quando omitidos. `SMTP_USE_TLS=false` desativa STARTTLS e deve ser usado somente quando o servidor SMTP estiver em uma rede confiável. `FRONTEND_URL` é a origem pública do frontend e recebe o link `/?reset_token=...`. Sem configuração SMTP ou em caso de falha no envio, a API mantém a resposta genérica e registra o erro para diagnóstico no log do servidor; nunca configure credenciais SMTP no frontend.
+Os emails (código de confirmação do cadastro e recuperação de senha) saem pelo módulo `app/email.py`, de um destes jeitos:
+
+- **SMTP**, por exemplo o Gmail com senha de app (`SMTP_HOST=smtp.gmail.com`; o PythonAnywhere gratuito bloqueia SMTP, mas abre exceção para o Gmail): `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` e `MAIL_FROM`; `SMTP_PORT` assume `587` e `SMTP_USE_TLS` assume `true` quando omitidos. `SMTP_USE_TLS=false` desativa STARTTLS e deve ser usado somente quando o servidor SMTP estiver em uma rede confiável.
+- **API HTTP da Brevo** (`api.brevo.com` está na allowlist do PythonAnywhere gratuito; exige remetente verificado e, para boa entrega, domínio próprio autenticado): defina `BREVO_API_KEY` e `MAIL_FROM`. Se `BREVO_API_KEY` estiver definida, ela tem prioridade sobre o SMTP.
+
+`MAIL_FROM` aceita `email@dominio` ou `Nome <email@dominio>`; no Gmail, use o mesmo endereço da conta de `SMTP_USERNAME`, e na Brevo, um remetente verificado. `FRONTEND_URL` é a origem pública do frontend e recebe o link `/?reset_token=...`. Na recuperação de senha, sem configuração ou em caso de falha no envio, a API mantém a resposta genérica e registra o erro no log do servidor. No cadastro, a falha no envio do código responde `503` (o aluno pode tentar de novo) e também é registrada no log. Nunca configure credenciais de email no frontend.
 
 ### Login com Google
 
@@ -94,7 +101,7 @@ As rotas recebem e retornam JSON. Os exemplos usam a base local `http://127.0.0.
 
 ### `POST /api/cadastro`
 
-Cadastra um estudante. Nome, email e senha são obrigatórios; a senha deve ter pelo menos oito caracteres. O email é normalizado para minúsculas.
+Primeira etapa do cadastro. Nome, email e senha são obrigatórios; a senha deve ter pelo menos oito caracteres. O email é normalizado para minúsculas. A conta **ainda não é criada**: os dados ficam na tabela `cadastro_pendente` e um código de 6 dígitos (válido por 15 minutos) é enviado para o email. Repetir o cadastro com o mesmo email substitui o pendente anterior e manda um código novo.
 
 ```json
 {
@@ -104,15 +111,25 @@ Cadastra um estudante. Nome, email e senha são obrigatórios; a senha deve ter 
 }
 ```
 
-Resposta `201`:
+Resposta `202`:
 
 ```json
 {
-  "mensagem": "Estudante cadastrado com sucesso!"
+  "mensagem": "Enviamos um código de confirmação para o seu email.",
+  "verificacao_pendente": true,
+  "email": "ana@example.com"
 }
 ```
 
-Retorna `400` para dados inválidos e `409` quando o email já está cadastrado. O cadastro não autentica o estudante; faça login para receber um token.
+Retorna `400` para dados inválidos, `409` quando o email já está cadastrado e `503` se o email não pôde ser enviado.
+
+### `POST /api/cadastro/confirmar`
+
+Segunda etapa: recebe `{"email": "...", "codigo": "123456"}`, cria a conta e já devolve o mesmo corpo do login (`token`, `estudante`, `is_admin`...), com status `201`. Código errado responde `400` dizendo quantas tentativas restam; depois de 5 erros, ou passados 15 minutos, o código deixa de valer e é preciso pedir outro. Contas criadas antes desta etapa existir continuam funcionando normalmente.
+
+### `POST /api/cadastro/reenviar`
+
+Recebe `{"email": "..."}` e manda um código novo (o anterior deixa de valer). Responde `200` com mensagem genérica mesmo sem cadastro pendente, e `429` com `aguardar_segundos` se o último código foi enviado há menos de 60 segundos.
 
 ### `POST /api/login`
 
@@ -298,7 +315,7 @@ O cliente da API está em [`src/js/api.js`](../simu-oab-frontend/src/js/api.js).
 
 | Ação no frontend | Requisição |
 | --- | --- |
-| Cadastro | `POST /api/cadastro` |
+| Cadastro | `POST /api/cadastro`, `POST /api/cadastro/confirmar` e `POST /api/cadastro/reenviar` |
 | Login | `POST /api/login` |
 | Renovar atividade da sessão autenticada | `POST /api/sessao/atividade` |
 | Salvar resultado | `POST /api/simulados/salvar` |
@@ -361,4 +378,4 @@ python -m pytest -q
 ```
 
 Os testes usam bancos SQLite temporários/em memória e cobrem login administrativo, autorização, gerenciamento e anonimização de contas, migração de esquema, histórico, presença online e salvamento de simulados.
-Os testes de email usam configuração SMTP fictícia definida no ambiente de teste e mocks; não enviam mensagens reais.
+Os testes de email usam configuração SMTP e Brevo fictícias definida no ambiente de teste e mocks; não enviam mensagens reais.

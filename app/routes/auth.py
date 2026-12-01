@@ -1,13 +1,13 @@
 
+import hashlib
+import hmac
 import os
 import secrets
-import smtplib
-import ssl
 from datetime import datetime, timedelta, timezone
-from email.message import EmailMessage
 from urllib.parse import urlencode
 
 from flask import Blueprint, request, jsonify, current_app
+from markupsafe import escape
 from flask_jwt_extended import (
     create_access_token,
     get_jwt,
@@ -19,9 +19,10 @@ from sqlalchemy.exc import IntegrityError
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.security import generate_password_hash
 
+from app.email import enviar_email
 from app.extensions import db
 from app.extensions import limiter
-from app.models import Estudante
+from app.models import CadastroPendente, Estudante
 from app.temas import temas_extras_do_estudante
 from app.validators import EMAIL_PATTERN, email_valido, erro_de_senha
 from flask_limiter.util import get_remote_address
@@ -52,52 +53,20 @@ def _token_de_redefinicao(estudante):
 
 
 def _enviar_email_redefinicao(email, token):
-    configuracao = {
-        "host": os.getenv("SMTP_HOST"),
-        "username": os.getenv("SMTP_USERNAME"),
-        "password": os.getenv("SMTP_PASSWORD"),
-        "mail_from": os.getenv("MAIL_FROM"),
-        "frontend_url": os.getenv("FRONTEND_URL"),
-    }
-    ausentes = [
-        nome for nome, valor in configuracao.items()
-        if not valor or not valor.strip()
-    ]
-    if ausentes:
+    frontend_url = os.getenv("FRONTEND_URL")
+    if not frontend_url or not frontend_url.strip():
         raise RuntimeError(
-            "Configuração SMTP incompleta; defina: "
-            + ", ".join(sorted(ausentes))
+            "Configuração de email incompleta; defina: FRONTEND_URL"
         )
-
-    try:
-        porta = int(os.getenv("SMTP_PORT", "587"))
-    except ValueError as erro:
-        raise RuntimeError("SMTP_PORT deve ser um inteiro válido.") from erro
-    if not 1 <= porta <= 65535:
-        raise RuntimeError("SMTP_PORT deve estar entre 1 e 65535.")
-
-    tls_config = os.getenv("SMTP_USE_TLS", "true").strip().lower()
-    if tls_config not in {"true", "1", "yes", "on", "false", "0", "no", "off"}:
-        raise RuntimeError("SMTP_USE_TLS deve ser um valor booleano.")
-    usar_tls = tls_config in {"true", "1", "yes", "on"}
-
-    frontend_url = configuracao["frontend_url"].rstrip("/")
+    frontend_url = frontend_url.strip().rstrip("/")
     reset_url = f"{frontend_url}/?{urlencode({'reset_token': token})}"
-    mensagem = EmailMessage()
-    mensagem["Subject"] = "Redefinição de senha"
-    mensagem["From"] = configuracao["mail_from"]
-    mensagem["To"] = email
-    mensagem.set_content(
+    enviar_email(
+        email,
+        "Redefinição de senha",
         "Recebemos uma solicitação para redefinir sua senha. "
         f"Use este link em até uma hora: {reset_url}\n\n"
-        "Se você não solicitou a redefinição, ignore este email."
+        "Se você não solicitou a redefinição, ignore este email.",
     )
-
-    with smtplib.SMTP(configuracao["host"], porta, timeout=10) as servidor:
-        if usar_tls:
-            servidor.starttls(context=ssl.create_default_context())
-        servidor.login(configuracao["username"], configuracao["password"])
-        servidor.send_message(mensagem)
 
 
 def email_configurado_como_admin(email):
@@ -113,7 +82,81 @@ def estudante_pode_usar_tema_pessoal(estudante):
     return "personal" in temas_extras_do_estudante(estudante)
 
 
-# Cadastro público
+# Cadastro público (em duas etapas: dados -> código enviado por email)
+CODIGO_CADASTRO_VALIDADE = timedelta(minutes=15)
+CODIGO_CADASTRO_MAX_TENTATIVAS = 5
+CODIGO_CADASTRO_INTERVALO_REENVIO = timedelta(seconds=60)
+CODIGO_INVALIDO = "Código inválido ou expirado. Peça um novo código."
+REENVIO_RESPOSTA = {
+    "mensagem": "Se houver um cadastro aguardando confirmação, enviamos um novo código."
+}
+
+
+def _agora():
+    return datetime.now(timezone.utc)
+
+
+def _como_utc(momento):
+    if momento.tzinfo is None:
+        return momento.replace(tzinfo=timezone.utc)
+    return momento
+
+
+def _hash_codigo(email, codigo):
+    chave = current_app.config["JWT_SECRET_KEY"].encode("utf-8")
+    return hmac.new(
+        chave, f"cadastro:{email}:{codigo}".encode("utf-8"), hashlib.sha256,
+    ).hexdigest()
+
+
+def _novo_codigo(pendente):
+    """Gera um código novo para o cadastro pendente e devolve o código."""
+    codigo = f"{secrets.randbelow(10**6):06d}"
+    agora = _agora()
+    pendente.codigo_hash = _hash_codigo(pendente.email, codigo)
+    pendente.tentativas = 0
+    pendente.enviado_em = agora
+    pendente.expira_em = agora + CODIGO_CADASTRO_VALIDADE
+    return codigo
+
+
+def _enviar_codigo_cadastro(email, nome, codigo):
+    minutos = int(CODIGO_CADASTRO_VALIDADE.total_seconds() // 60)
+    primeiro_nome = nome.split()[0] if nome.split() else nome
+    texto = (
+        f"Olá, {primeiro_nome}!\n\n"
+        f"Seu código para confirmar a conta no Simulado OAB é: {codigo}\n\n"
+        f"Ele vale por {minutos} minutos. "
+        "Se você não pediu este cadastro, ignore este email."
+    )
+    html = (
+        f"<p>Olá, {escape(primeiro_nome)}!</p>"
+        "<p>Seu código para confirmar a conta no Simulado OAB é:</p>"
+        "<p style=\"font-size:28px;font-weight:bold;letter-spacing:6px;"
+        f"font-family:monospace\">{codigo}</p>"
+        f"<p>Ele vale por {minutos} minutos. "
+        "Se você não pediu este cadastro, ignore este email.</p>"
+    )
+    enviar_email(email, f"Seu código de confirmação: {codigo}", texto, html)
+
+
+def _registrar_falha_envio_codigo():
+    current_app.logger.exception(
+        "Falha ao enviar o código de confirmação de cadastro. "
+        "Verifique BREVO_API_KEY (ou SMTP_HOST, SMTP_PORT, SMTP_USERNAME, "
+        "SMTP_PASSWORD, SMTP_USE_TLS) e MAIL_FROM."
+    )
+
+
+def _falha_envio_codigo():
+    return jsonify({
+        "erro": (
+            "Não foi possível enviar o código para o seu email agora. "
+            "Tente novamente em alguns minutos."
+        )
+    }), 503
+
+
 @auth_bp.route("/api/cadastro", methods=["POST"])
 @limiter.limit("5 per hour")
 def cadastrar():
@@ -150,24 +193,144 @@ def cadastrar():
             "erro": "Este email já está cadastrado."
         }), 409
 
-    novo_estudante = Estudante(
-        nome=nome,
-        email=email,
-    )
-    novo_estudante.set_senha(senha)
+    # Refazer o cadastro com o mesmo email substitui o pendente anterior
+    # (nome, senha e código novos).
+    pendente = CadastroPendente.query.filter_by(email=email).first()
+    if pendente is None:
+        pendente = CadastroPendente(email=email)
+        db.session.add(pendente)
+    pendente.nome = nome
+    pendente.senha_hash = generate_password_hash(senha)
+    codigo = _novo_codigo(pendente)
 
     try:
-        db.session.add(novo_estudante)
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
         return jsonify({
-            "erro": "Não foi possível cadastrar. Verifique se o email já existe."
+            "erro": "Não foi possível cadastrar. Tente novamente."
         }), 409
 
+    try:
+        _enviar_codigo_cadastro(email, nome, codigo)
+    except Exception:
+        _registrar_falha_envio_codigo()
+        return _falha_envio_codigo()
+
     return jsonify({
-        "mensagem": "Estudante cadastrado com sucesso!"
+        "mensagem": "Enviamos um código de confirmação para o seu email.",
+        "verificacao_pendente": True,
+        "email": email,
+    }), 202
+
+
+@auth_bp.route("/api/cadastro/confirmar", methods=["POST"])
+@limiter.limit("20 per hour")
+def confirmar_cadastro():
+    dados = request.get_json(silent=True)
+    email = dados.get("email") if isinstance(dados, dict) else None
+    codigo = dados.get("codigo") if isinstance(dados, dict) else None
+    if not isinstance(email, str) or not isinstance(codigo, str):
+        return jsonify({"erro": "Informe o email e o código."}), 400
+
+    email = email.strip().lower()
+    codigo = "".join(codigo.split())
+    pendente = CadastroPendente.query.filter_by(email=email).first()
+    if (
+        pendente is None
+        or _como_utc(pendente.expira_em) <= _agora()
+        or pendente.tentativas >= CODIGO_CADASTRO_MAX_TENTATIVAS
+    ):
+        return jsonify({"erro": CODIGO_INVALIDO}), 400
+
+    if not hmac.compare_digest(
+        pendente.codigo_hash, _hash_codigo(email, codigo)
+    ):
+        pendente.tentativas += 1
+        db.session.commit()
+        restantes = CODIGO_CADASTRO_MAX_TENTATIVAS - pendente.tentativas
+        if restantes <= 0:
+            return jsonify({"erro": CODIGO_INVALIDO}), 400
+        return jsonify({
+            "erro": (
+                "Código incorreto. "
+                + ("Resta 1 tentativa." if restantes == 1
+                   else f"Restam {restantes} tentativas.")
+            )
+        }), 400
+
+    if Estudante.query.filter_by(email=email).first():
+        db.session.delete(pendente)
+        db.session.commit()
+        return jsonify({"erro": "Este email já está cadastrado."}), 409
+
+    estudante = Estudante(
+        nome=pendente.nome,
+        email=email,
+        senha_hash=pendente.senha_hash,
+        is_admin=email_configurado_como_admin(email),
+        last_activity_at=_agora(),
+    )
+    db.session.add(estudante)
+    db.session.delete(pendente)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"erro": "Este email já está cadastrado."}), 409
+
+    # Já devolve o login pronto, para o aluno não digitar a senha de novo.
+    token = create_access_token(
+        identity=str(estudante.id),
+        additional_claims={"auth_version": estudante.auth_version},
+    )
+    return jsonify({
+        "mensagem": "Conta confirmada!",
+        "token": token,
+        "estudante": {
+            "id": estudante.id,
+            "nome": estudante.nome,
+        },
+        "is_admin": estudante.is_admin,
+        "can_use_personal_theme": estudante_pode_usar_tema_pessoal(estudante),
+        "extra_themes": temas_extras_do_estudante(estudante),
     }), 201
+
+
+@auth_bp.route("/api/cadastro/reenviar", methods=["POST"])
+@limiter.limit("5 per hour")
+def reenviar_codigo_cadastro():
+    dados = request.get_json(silent=True)
+    email = dados.get("email") if isinstance(dados, dict) else None
+    if not isinstance(email, str) or not email.strip():
+        return jsonify({"erro": "Informe o email."}), 400
+
+    email = email.strip().lower()
+    pendente = CadastroPendente.query.filter_by(email=email).first()
+    if pendente is None:
+        return jsonify(REENVIO_RESPOSTA), 200
+
+    espera = (
+        _como_utc(pendente.enviado_em)
+        + CODIGO_CADASTRO_INTERVALO_REENVIO
+        - _agora()
+    )
+    if espera > timedelta(0):
+        segundos = int(espera.total_seconds()) + 1
+        return jsonify({
+            "erro": f"Aguarde {segundos} segundos para pedir outro código.",
+            "aguardar_segundos": segundos,
+        }), 429
+
+    codigo = _novo_codigo(pendente)
+    db.session.commit()
+    try:
+        _enviar_codigo_cadastro(email, pendente.nome, codigo)
+    except Exception:
+        _registrar_falha_envio_codigo()
+        return _falha_envio_codigo()
+
+    return jsonify(REENVIO_RESPOSTA), 200
 
 
 # Login público
@@ -293,8 +456,9 @@ def solicitar_redefinicao_senha():
     except Exception:
         current_app.logger.exception(
             "Falha ao enviar email de redefinição de senha. "
-            "Verifique SMTP_HOST, SMTP_PORT, SMTP_USERNAME, "
-            "SMTP_PASSWORD, SMTP_USE_TLS, MAIL_FROM e FRONTEND_URL."
+            "Verifique BREVO_API_KEY (ou SMTP_HOST, SMTP_PORT, "
+            "SMTP_USERNAME, SMTP_PASSWORD, SMTP_USE_TLS), MAIL_FROM "
+            "e FRONTEND_URL."
         )
 
     return jsonify(RESET_REQUEST_RESPONSE), 200
