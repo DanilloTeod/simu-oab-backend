@@ -677,7 +677,7 @@ def test_exclusao_anonimiza_conta_preserva_simulados_e_revoga_token(
     with app.app_context():
         estudante = db.session.get(Estudante, estudante_id)
         assert estudante.is_deleted is True
-        assert estudante.nome == "Conta excluída"
+        assert estudante.nome == f"userdeleted{estudante_id}"
         assert estudante.email.endswith("@invalid.invalid")
         assert ResultadoSimulado.query.filter_by(
             estudante_id=estudante_id
@@ -700,6 +700,64 @@ def test_exclusao_anonimiza_conta_preserva_simulados_e_revoga_token(
     assert painel.status_code == 200
     assert painel.get_json()["summary"]["total_students"] == 1
     assert painel.get_json()["summary"]["total_simulations"] == 1
+    excluidas = painel.get_json()["deleted_students"]
+    assert [conta["name"] for conta in excluidas] == [
+        f"userdeleted{estudante_id}"
+    ]
+    assert len(excluidas[0]["simulations"]) == 1
+    assert "email" not in excluidas[0]
+
+
+def test_exclusao_com_simulados_apaga_simulados_e_revisoes(client, app):
+    estudante_id = app.config["TEST_STUDENT_ID"]
+    admin_token = token_para(app, app.config["TEST_ADMIN_ID"])
+    with app.app_context():
+        db.session.add(RespostaRevisao(
+            estudante_id=estudante_id,
+            edicao_prova=47,
+            question_id=1,
+            materia="etica",
+            alternativa_marcada="a",
+            acertou=False,
+        ))
+        db.session.commit()
+
+    resposta = client.delete(
+        f"/api/admin/users/{estudante_id}?simulados=apagar",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resposta.status_code == 200
+    assert resposta.get_json()["simulados"] == "apagar"
+
+    with app.app_context():
+        estudante = db.session.get(Estudante, estudante_id)
+        assert estudante.is_deleted is True
+        assert ResultadoSimulado.query.filter_by(
+            estudante_id=estudante_id
+        ).count() == 0
+        assert RespostaRevisao.query.filter_by(
+            estudante_id=estudante_id
+        ).count() == 0
+
+    painel = client.get(
+        "/api/admin/dashboard",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    ).get_json()
+    assert painel["summary"]["total_simulations"] == 0
+    assert painel["deleted_students"] == []
+
+
+def test_exclusao_recusa_destino_de_simulados_invalido(client, app):
+    estudante_id = app.config["TEST_STUDENT_ID"]
+    admin_token = token_para(app, app.config["TEST_ADMIN_ID"])
+
+    resposta = client.delete(
+        f"/api/admin/users/{estudante_id}?simulados=talvez",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resposta.status_code == 400
+    with app.app_context():
+        assert db.session.get(Estudante, estudante_id).is_deleted is False
 
 
 def test_dashboard_lista_identidade_das_contas_online(client, app):
