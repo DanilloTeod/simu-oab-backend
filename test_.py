@@ -913,6 +913,63 @@ def test_presenca_conta_estudantes_e_sessoes_anonimas(client, app):
     assert resposta.get_json()["online_total"] == 2
 
 
+def test_presenca_janela_online_de_cinco_minutos(client, app):
+    agora = datetime.now(timezone.utc)
+    with app.app_context():
+        db.session.add_all([
+            Presenca(
+                session_id="00000000-0000-0000-0000-000000000011",
+                ultima_atividade=agora - timedelta(minutes=4),
+            ),
+            Presenca(
+                session_id="00000000-0000-0000-0000-000000000012",
+                ultima_atividade=agora - timedelta(minutes=6),
+            ),
+        ])
+        db.session.commit()
+
+    resposta = client.post(
+        "/api/presenca",
+        json={"session_id": "00000000-0000-0000-0000-000000000013"},
+    )
+
+    assert resposta.status_code == 200
+    assert resposta.get_json()["online_anonymous"] == 2
+
+
+def test_presenca_limpa_registros_antigos_de_vez_em_quando(client, app):
+    from app.routes import admin as admin_routes
+
+    admin_routes._ultima_limpeza_presenca = None
+    antiga = "00000000-0000-0000-0000-000000000021"
+    with app.app_context():
+        db.session.add(Presenca(
+            session_id=antiga,
+            ultima_atividade=datetime.now(timezone.utc) - timedelta(days=2),
+        ))
+        db.session.commit()
+
+    client.post(
+        "/api/presenca",
+        json={"session_id": "00000000-0000-0000-0000-000000000022"},
+    )
+    with app.app_context():
+        assert db.session.get(Presenca, antiga) is None
+        db.session.add(Presenca(
+            session_id=antiga,
+            ultima_atividade=datetime.now(timezone.utc) - timedelta(days=2),
+        ))
+        db.session.commit()
+
+    # Logo em seguida a limpeza não roda de novo (economiza escrita).
+    client.post(
+        "/api/presenca",
+        json={"session_id": "00000000-0000-0000-0000-000000000022"},
+    )
+    with app.app_context():
+        assert db.session.get(Presenca, antiga) is not None
+
+
 def test_salvar_simulado_persiste_resultado(client, app):
     token = token_para(app, app.config["TEST_STUDENT_ID"])
     resposta = client.post(

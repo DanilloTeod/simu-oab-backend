@@ -15,7 +15,9 @@ from app.extensions import limiter
 
 
 admin_bp = Blueprint("admin", __name__)
-ONLINE_WINDOW = timedelta(minutes=2)
+# O front manda a presença a cada 2 minutos (só com a aba visível e o aluno
+# ativo). A janela de 5 minutos tolera um envio atrasado sem "piscar" o contador.
+ONLINE_WINDOW = timedelta(minutes=5)
 # O que fazer com os simulados ao excluir uma conta (?simulados=...).
 DESTINOS_SIMULADOS = {"manter", "apagar"}
 
@@ -24,6 +26,27 @@ def nome_conta_excluida(estudante_id):
     """Apelido que substitui o nome de quem teve a conta excluída."""
     return f"userdeleted{estudante_id}"
 PRESENCE_RETENTION = timedelta(days=1)
+# Apagar presenças antigas é uma escrita extra; basta fazer de vez em quando.
+PRESENCE_CLEANUP_INTERVAL = timedelta(minutes=10)
+_ultima_limpeza_presenca = None
+
+
+def limpar_presencas_antigas(agora):
+    """Apaga presenças com mais de um dia, no máximo a cada 10 minutos.
+
+    Não faz commit. Devolve True quando a limpeza rodou.
+    """
+    global _ultima_limpeza_presenca
+    if (
+        _ultima_limpeza_presenca is not None
+        and agora - _ultima_limpeza_presenca < PRESENCE_CLEANUP_INTERVAL
+    ):
+        return False
+    _ultima_limpeza_presenca = agora
+    db.session.query(Presenca).filter(
+        Presenca.ultima_atividade < agora - PRESENCE_RETENTION
+    ).delete(synchronize_session=False)
+    return True
 
 
 def apagar_historico(estudante_id):
@@ -100,9 +123,7 @@ def registrar_presenca():
 
     presenca.estudante_id = estudante_id
     presenca.ultima_atividade = agora
-    db.session.query(Presenca).filter(
-        Presenca.ultima_atividade < agora - PRESENCE_RETENTION
-    ).delete(synchronize_session=False)
+    limpar_presencas_antigas(agora)
     db.session.commit()
 
     ativas = Presenca.ultima_atividade >= agora - ONLINE_WINDOW
