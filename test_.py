@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import re
 from datetime import datetime, timedelta, timezone
@@ -10,7 +11,14 @@ from itsdangerous import URLSafeTimedSerializer
 
 from app import create_app
 from app.extensions import db
-from app.models import Estudante, Presenca, RespostaRevisao, ResultadoSimulado
+from app.models import (
+    CadastroPendente,
+    Estudante,
+    Presenca,
+    RespostaRevisao,
+    ResultadoSimulado,
+)
+from app import email as email_app
 from app.routes import auth
 
 
@@ -122,7 +130,7 @@ def smtp_mock(monkeypatch, error=None):
     fabrica = MagicMock(return_value=servidor_cm)
     if error:
         fabrica.side_effect = error
-    monkeypatch.setattr(auth.smtplib, "SMTP", fabrica)
+    monkeypatch.setattr(email_app.smtplib, "SMTP", fabrica)
     return fabrica, servidor
 
 
@@ -319,7 +327,7 @@ def test_falha_smtp_mantem_resposta_generica_e_registra_erro(
             "com instruções para redefinir a senha."
         )
     }
-    assert "Verifique SMTP_HOST" in caplog.text
+    assert "Verifique BREVO_API_KEY" in caplog.text
 
 
 def test_smtp_nao_configurado_mantem_resposta_generica(
@@ -340,7 +348,7 @@ def test_smtp_nao_configurado_mantem_resposta_generica(
         )
     }
     fabrica.assert_not_called()
-    assert "Configuração SMTP incompleta" in caplog.text
+    assert "Configuração de email incompleta" in caplog.text
 
 
 def test_redefinicao_senha_token_valido_e_reutilizacao_rejeitada(
@@ -925,7 +933,7 @@ def test_estatisticas_exigem_autenticacao_e_isolam_alunos(client, app):
     assert dados["overall_accuracy"] == 0
 
 
-def test_cadastro_rejeita_email_invalido_e_senha_comum(client):
+def test_cadastro_rejeita_email_invalido_e_senha_comum(client, emails_enviados):
     base = {"nome": "Ana", "email": "ana@example.com", "senha": "senha-forte-1"}
     assert client.post(
         "/api/cadastro", json={**base, "email": "sem-arroba"},
@@ -933,7 +941,7 @@ def test_cadastro_rejeita_email_invalido_e_senha_comum(client):
     assert client.post(
         "/api/cadastro", json={**base, "senha": "12345678"},
     ).status_code == 400
-    assert client.post("/api/cadastro", json=base).status_code == 201
+    assert client.post("/api/cadastro", json=base).status_code == 202
 
 
 def test_login_tem_rate_limit_por_email(monkeypatch):
@@ -1249,3 +1257,195 @@ def test_liberar_temas_valida_entrada_e_permissao(client, app):
     assert client.put(
         "/api/admin/users/9999/themes", headers=admin, json={"themes": []}
     ).status_code == 404
+
+
+# Cadastro com código de confirmação por email
+
+@pytest.fixture
+def emails_enviados(monkeypatch):
+    enviados = []
+
+    def falso_enviar(destinatario, assunto, texto, html=None):
+        enviados.append({"to": destinatario, "subject": assunto, "text": texto})
+
+    monkeypatch.setattr(auth, "enviar_email", falso_enviar)
+    return enviados
+
+
+def codigo_do_email(email):
+    return re.search(r"\b(\d{6})\b", email["text"]).group(1)
+
+
+CADASTRO_BASE = {"nome": "Ana Souza", "email": "Ana@Example.com", "senha": "senha-forte-1"}
+
+
+def test_cadastro_envia_codigo_e_so_cria_conta_ao_confirmar(
+    client, emails_enviados
+):
+    resposta = client.post("/api/cadastro", json=CADASTRO_BASE)
+    assert resposta.status_code == 202
+    assert resposta.get_json()["verificacao_pendente"] is True
+    assert resposta.get_json()["email"] == "ana@example.com"
+    assert len(emails_enviados) == 1
+    assert emails_enviados[0]["to"] == "ana@example.com"
+    codigo = codigo_do_email(emails_enviados[0])
+    assert codigo in emails_enviados[0]["subject"]
+
+    # Antes de confirmar, não há conta e o login falha.
+    assert client.post("/api/login", json={
+        "email": "ana@example.com", "senha": "senha-forte-1",
+    }).status_code == 401
+    with client.application.app_context():
+        assert Estudante.query.filter_by(email="ana@example.com").first() is None
+        pendente = CadastroPendente.query.filter_by(email="ana@example.com").one()
+        assert codigo not in pendente.codigo_hash
+
+    confirmado = client.post("/api/cadastro/confirmar", json={
+        "email": "ana@example.com", "codigo": f" {codigo[:3]} {codigo[3:]} ",
+    })
+    assert confirmado.status_code == 201
+    dados = confirmado.get_json()
+    assert dados["token"]
+    assert dados["estudante"]["nome"] == "Ana Souza"
+    perfil = client.get(
+        "/api/perfil", headers={"Authorization": f"Bearer {dados['token']}"},
+    )
+    assert perfil.status_code == 200
+    assert client.post("/api/login", json={
+        "email": "ana@example.com", "senha": "senha-forte-1",
+    }).status_code == 200
+    with client.application.app_context():
+        assert CadastroPendente.query.count() == 0
+
+    # O código não serve duas vezes.
+    assert client.post("/api/cadastro/confirmar", json={
+        "email": "ana@example.com", "codigo": codigo,
+    }).status_code == 400
+
+
+def test_cadastro_com_email_existente_nao_envia_codigo(client, emails_enviados):
+    resposta = client.post("/api/cadastro", json={
+        **CADASTRO_BASE, "email": "aluna@example.com",
+    })
+    assert resposta.status_code == 409
+    assert emails_enviados == []
+
+
+def test_codigo_errado_conta_tentativas_e_bloqueia(client, emails_enviados):
+    client.post("/api/cadastro", json=CADASTRO_BASE)
+    codigo = codigo_do_email(emails_enviados[0])
+    errado = "000000" if codigo != "000000" else "111111"
+
+    for restantes in (4, 3, 2, 1):
+        resposta = client.post("/api/cadastro/confirmar", json={
+            "email": "ana@example.com", "codigo": errado,
+        })
+        assert resposta.status_code == 400
+        assert str(restantes) in resposta.get_json()["erro"]
+    assert client.post("/api/cadastro/confirmar", json={
+        "email": "ana@example.com", "codigo": errado,
+    }).status_code == 400
+    # Depois de 5 erros, nem o código certo vale mais.
+    bloqueado = client.post("/api/cadastro/confirmar", json={
+        "email": "ana@example.com", "codigo": codigo,
+    })
+    assert bloqueado.status_code == 400
+    assert "Peça um novo código" in bloqueado.get_json()["erro"]
+
+
+def test_codigo_expirado_nao_vale(client, emails_enviados):
+    client.post("/api/cadastro", json=CADASTRO_BASE)
+    codigo = codigo_do_email(emails_enviados[0])
+    with client.application.app_context():
+        pendente = CadastroPendente.query.one()
+        pendente.expira_em = datetime.now(timezone.utc) - timedelta(seconds=1)
+        db.session.commit()
+    assert client.post("/api/cadastro/confirmar", json={
+        "email": "ana@example.com", "codigo": codigo,
+    }).status_code == 400
+
+
+def test_reenviar_codigo_respeita_intervalo_e_troca_o_codigo(
+    client, emails_enviados
+):
+    client.post("/api/cadastro", json=CADASTRO_BASE)
+    primeiro = codigo_do_email(emails_enviados[0])
+
+    cedo = client.post("/api/cadastro/reenviar", json={"email": "ana@example.com"})
+    assert cedo.status_code == 429
+    assert cedo.get_json()["aguardar_segundos"] > 0
+    assert len(emails_enviados) == 1
+
+    with client.application.app_context():
+        pendente = CadastroPendente.query.one()
+        pendente.enviado_em = datetime.now(timezone.utc) - timedelta(minutes=2)
+        db.session.commit()
+    assert client.post(
+        "/api/cadastro/reenviar", json={"email": "ana@example.com"},
+    ).status_code == 200
+    assert len(emails_enviados) == 2
+    segundo = codigo_do_email(emails_enviados[1])
+
+    if primeiro != segundo:
+        assert client.post("/api/cadastro/confirmar", json={
+            "email": "ana@example.com", "codigo": primeiro,
+        }).status_code == 400
+    assert client.post("/api/cadastro/confirmar", json={
+        "email": "ana@example.com", "codigo": segundo,
+    }).status_code == 201
+
+
+def test_reenviar_sem_cadastro_pendente_tem_resposta_generica(
+    client, emails_enviados
+):
+    resposta = client.post(
+        "/api/cadastro/reenviar", json={"email": "ninguem@example.com"},
+    )
+    assert resposta.status_code == 200
+    assert emails_enviados == []
+
+
+def test_falha_no_envio_do_codigo_avisa_o_aluno(client, monkeypatch, caplog):
+    def falha(*args, **kwargs):
+        raise OSError("fora do ar")
+
+    monkeypatch.setattr(auth, "enviar_email", falha)
+    resposta = client.post("/api/cadastro", json=CADASTRO_BASE)
+    assert resposta.status_code == 503
+    assert "Não foi possível enviar o código" in resposta.get_json()["erro"]
+    assert "BREVO_API_KEY" in caplog.text
+
+
+def test_envio_pela_brevo_usa_api_http(monkeypatch):
+    monkeypatch.setenv("BREVO_API_KEY", "chave-de-teste")
+    monkeypatch.setenv("MAIL_FROM", "Simulado OAB <simulado@example.com>")
+    chamadas = []
+
+    class RespostaFalsa:
+        status = 201
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    def urlopen_falso(requisicao, timeout):
+        chamadas.append(requisicao)
+        return RespostaFalsa()
+
+    monkeypatch.setattr(email_app.urllib.request, "urlopen", urlopen_falso)
+    fabrica_smtp = MagicMock()
+    monkeypatch.setattr(email_app.smtplib, "SMTP", fabrica_smtp)
+
+    email_app.enviar_email("ana@example.com", "Assunto", "Texto", "<p>Texto</p>")
+
+    fabrica_smtp.assert_not_called()
+    assert len(chamadas) == 1
+    requisicao = chamadas[0]
+    assert requisicao.full_url == "https://api.brevo.com/v3/smtp/email"
+    assert requisicao.get_header("Api-key") == "chave-de-teste"
+    corpo = json.loads(requisicao.data)
+    assert corpo["sender"] == {"email": "simulado@example.com", "name": "Simulado OAB"}
+    assert corpo["to"] == [{"email": "ana@example.com"}]
+    assert corpo["htmlContent"] == "<p>Texto</p>"

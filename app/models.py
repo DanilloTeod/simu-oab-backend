@@ -86,3 +86,21 @@ class RespostaRevisao(db.Model):
     alternativa_marcada = db.Column(db.String(1), nullable=False)
     acertou = db.Column(db.Boolean, nullable=False)
     data_envio = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+
+
+class CadastroPendente(db.Model):
+    """Cadastro esperando o código enviado por email.
+
+    A conta em Estudante só é criada quando o aluno digita o código certo,
+    então toda linha de Estudante já é uma conta com email confirmado.
+    Contas criadas antes desta tabela continuam valendo normalmente.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    email = db.Column(db.String(150), unique=True, nullable=False)
+    nome = db.Column(db.String(120), nullable=False)
+    senha_hash = db.Column(db.String(255), nullable=False)
+    # HMAC do código de 6 dígitos (o código em si não fica salvo).
+    codigo_hash = db.Column(db.String(64), nullable=False)
+    tentativas = db.Column(db.Integer, nullable=False, default=0)
+    expira_em = db.Column(db.DateTime(timezone=True), nullable=False)
+    enviado_em = db.Column(db.DateTime(timezone=True), nullable=False)
