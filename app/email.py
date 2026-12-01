@@ -37,19 +37,22 @@ def email_configurado():
     return all(_valor(nome) for nome in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD"))
 
 
-def enviar_email(destinatario, assunto, texto, html=None):
-    """Envia um email. Levanta RuntimeError ou OSError se não conseguir."""
+def enviar_email(destinatario, assunto, texto, html=None, reply_to=None):
+    """Envia um email. Levanta RuntimeError ou OSError se não conseguir.
+
+    reply_to: endereço que recebe a resposta (ex.: o aluno que pediu suporte).
+    """
     remetente = _valor("MAIL_FROM")
     if not remetente:
         raise RuntimeError("Configuração de email incompleta; defina: MAIL_FROM")
 
     if _valor("BREVO_API_KEY"):
-        _enviar_pela_brevo(remetente, destinatario, assunto, texto, html)
+        _enviar_pela_brevo(remetente, destinatario, assunto, texto, html, reply_to)
     else:
-        _enviar_por_smtp(remetente, destinatario, assunto, texto, html)
+        _enviar_por_smtp(remetente, destinatario, assunto, texto, html, reply_to)
 
 
-def _enviar_pela_brevo(remetente, destinatario, assunto, texto, html):
+def _enviar_pela_brevo(remetente, destinatario, assunto, texto, html, reply_to=None):
     nome, endereco = parseaddr(remetente)
     if not endereco:
         raise RuntimeError("MAIL_FROM não contém um email válido.")
@@ -65,6 +68,8 @@ def _enviar_pela_brevo(remetente, destinatario, assunto, texto, html):
     }
     if html:
         corpo["htmlContent"] = html
+    if reply_to:
+        corpo["replyTo"] = {"email": reply_to}
 
     requisicao = urllib.request.Request(
         BREVO_URL,
@@ -85,7 +90,7 @@ def _enviar_pela_brevo(remetente, destinatario, assunto, texto, html):
         raise RuntimeError(f"Brevo respondeu {erro.code}: {detalhe}") from erro
 
 
-def _enviar_por_smtp(remetente, destinatario, assunto, texto, html):
+def _enviar_por_smtp(remetente, destinatario, assunto, texto, html, reply_to=None):
     configuracao = {
         "SMTP_HOST": _valor("SMTP_HOST"),
         "SMTP_USERNAME": _valor("SMTP_USERNAME"),
@@ -114,6 +119,8 @@ def _enviar_por_smtp(remetente, destinatario, assunto, texto, html):
     mensagem["Subject"] = assunto
     mensagem["From"] = remetente
     mensagem["To"] = destinatario
+    if reply_to:
+        mensagem["Reply-To"] = reply_to
     mensagem.set_content(texto)
     if html:
         mensagem.add_alternative(html, subtype="html")

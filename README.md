@@ -15,6 +15,7 @@ API REST para cadastro e autenticação de estudantes e persistência dos result
 - Lista de contas autenticadas com atividade nos últimos dois minutos.
 - Exclusão que remove os dados pessoais e preserva os simulados anonimizados.
 - Permissões de administrador persistidas no banco de dados.
+- Suporte: "reportar erro" na questão durante a prova e "falar com o suporte" na página inicial, enviados por email com os dados da conta, da questão e a data/hora.
 - Criação das tabelas SQLite durante a inicialização da aplicação.
 
 As questões do exame **não** são servidas por esta API: o frontend carrega os arquivos JSON de questões localmente. O backend guarda apenas o gabarito (`app/data/gabaritos.json`) para corrigir os simulados no servidor.
@@ -62,6 +63,8 @@ SMTP_USERNAME=usuario-smtp
 SMTP_PASSWORD=senha-smtp
 SMTP_USE_TLS=true
 MAIL_FROM=Simulado OAB <noreply@example.com>
+# Opcional: para onde vão as mensagens de suporte (padrão: o endereço de MAIL_FROM)
+SUPPORT_EMAIL=suporte@example.com
 FRONTEND_URL=https://simu-oab.vercel.app
 ```
 
@@ -264,6 +267,10 @@ Rota protegida do modo "revisar erros". Lista as questões cuja tentativa mais r
 
 Rota protegida. Recebe `{"answers": [...]}` com até 80 respostas, cada uma com `edition`, `question_id` e `selected_option` (a revisão mistura edições). A correção e a matéria vêm do gabarito do servidor, como no simulado. As respostas ficam na tabela `resposta_revisao`: não contam como simulado concluído nem entram no gráfico de evolução, mas acertar uma questão aqui a tira da lista de erros.
 
+### `POST /api/suporte`
+
+Rota pública (o JWT é opcional). Recebe `tipo` (`"questao"` para erro na questão ou `"suporte"`), `mensagem` (5 a 2000 caracteres), `pagina` e, para visitantes, `email_contato` opcional. Com `tipo: "questao"`, envia também `questao` com `edicao` e `numero` (conferidos no gabarito) e, opcionalmente, `posicao`, `total`, `modo`, `enunciado`, `alternativas` e `alternativa_marcada`. A API manda um email para `SUPPORT_EMAIL` (ou o endereço de `MAIL_FROM`) com a mensagem, os dados da conta lidos do banco (id, nome, email...), ou "visitante", a data/hora do servidor, navegador e IP. O `Reply-To` é o email do aluno, então dá para responder direto. Token vencido ou inválido não bloqueia: a mensagem segue como visitante. Limites: 5 envios a cada 10 minutos e 20 por dia por IP, e 200 por dia no site todo. Falha no envio responde `503`.
+
 ### `GET /api/simulados/historico`
 
 Aceita `page` (padrão `1`) e `per_page` (padrão `20`, máximo `100`). O corpo da
@@ -322,6 +329,7 @@ O cliente da API está em [`src/js/api.js`](../simu-oab-frontend/src/js/api.js).
 | Consultar histórico | `GET /api/simulados/historico` |
 | Revisar erros | `GET /api/revisao/erros` e `POST /api/revisao/salvar` |
 | Registrar presença | `POST /api/presenca` |
+| Reportar erro / suporte | `POST /api/suporte` |
 | Painel administrativo | `GET /api/admin/dashboard` |
 
 Após o login, o frontend guarda o JWT em `localStorage` na chave `token_oab` e o nome em `user_name`. Ao salvar um simulado, envia o JWT como `Bearer` e o objeto com `edition`, `total_questions`, `score` e `answers`. O frontend só tenta salvar o resultado quando encontra um token.
