@@ -1097,6 +1097,49 @@ def test_revisao_lista_questoes_erradas_priorizando_materia_fraca(client, app):
     assert dados["subjects"][0]["pending"] == 1
 
 
+def test_salvar_simulado_com_varias_edicoes(client, app):
+    """Treino por matéria: edition 0 e cada resposta com a sua edição."""
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    headers = {"Authorization": f"Bearer {token}"}
+    # Erra a Q30 da 45 (gabarito "d") e acerta a Q1 da 46 (gabarito "c").
+    _salvar(client, headers, edition=0, total_questions=3, answers=[
+        {"edition": 45, "question_id": 30, "selected_option": "c"},
+        {"edition": "46", "question_id": 1, "selected_option": "c"},
+    ])
+
+    historico = client.get("/api/simulados/historico", headers=headers).get_json()
+    assert historico[0]["edition"] == 0
+    assert historico[0]["score"] == 1
+    assert historico[0]["total_questions"] == 3
+    assert [(r["edition"], r["question_id"]) for r in historico[0]["answers"]] == [
+        (45, 30), (46, 1),
+    ]
+
+    erros = client.get("/api/revisao/erros", headers=headers).get_json()
+    assert [(q["edition"], q["question_id"]) for q in erros["questions"]] == [(45, 30)]
+
+
+@pytest.mark.parametrize("mudancas", [
+    # resposta sem a própria edição
+    {"edition": 0, "answers": [{"question_id": 1, "selected_option": "a"}]},
+    # edição sem gabarito no servidor
+    {"edition": 0, "answers": [{"edition": 38, "question_id": 1, "selected_option": "a"}]},
+    # mesma questão da mesma edição duas vezes
+    {"edition": 0, "answers": [{"edition": 45, "question_id": 1, "selected_option": "a"}] * 2},
+    # acima do limite de 80 questões
+    {"edition": 0, "total_questions": 81, "answers": []},
+])
+def test_salvar_simulado_com_varias_edicoes_rejeita_payload_invalido(client, app, mudancas):
+    token = token_para(app, app.config["TEST_STUDENT_ID"])
+    resposta = client.post(
+        "/api/simulados/salvar",
+        json=_payload_simulado(**mudancas),
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert resposta.status_code == 400
+
+
 def test_acertar_na_revisao_tira_questao_da_fila(client, app):
     token = token_para(app, app.config["TEST_STUDENT_ID"])
     headers = {"Authorization": f"Bearer {token}"}
