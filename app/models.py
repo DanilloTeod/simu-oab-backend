@@ -22,6 +22,9 @@ class Estudante(db.Model): # tabela estudante
     last_activity_at = db.Column(db.DateTime(timezone=True), nullable=True)
     # Lista de temas extras liberados pelo admin (ids de app/temas.py).
     temas_extras = db.Column(db.JSON, nullable=True)
+    # Identificador fixo da conta Google ("sub" do ID token). Fica vazio
+    # para quem nunca entrou pelo Google.
+    google_sub = db.Column(db.String(255), unique=True, nullable=True)
 
     # salvando a senha hash
     senha_hash = db.Column(db.String(255), nullable=False)

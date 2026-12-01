@@ -254,6 +254,15 @@ def _migrar_colunas_de_contas():
             conexao.execute(text(
                 "ALTER TABLE estudante ADD COLUMN temas_extras JSON"
             ))
+        if "google_sub" not in colunas:
+            # SQLite não aceita UNIQUE no ALTER TABLE; o índice único garante.
+            conexao.execute(text(
+                "ALTER TABLE estudante ADD COLUMN google_sub VARCHAR(255)"
+            ))
+        conexao.execute(text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_estudante_google_sub "
+            "ON estudante (google_sub)"
+        ))
         conexao.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_resultado_simulado_estudante_id "
             "ON resultado_simulado (estudante_id)"

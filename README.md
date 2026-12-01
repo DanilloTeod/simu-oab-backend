@@ -5,6 +5,7 @@ API REST para cadastro e autenticação de estudantes e persistência dos result
 ## Funcionalidades
 
 - Cadastro de estudantes com confirmação por código enviado por email e senha armazenada como hash.
+- Login com Google (ID token conferido no servidor).
 - Login e emissão de token JWT com validade técnica de 8 horas (renovado durante o uso) e expiração por uma hora sem atividade.
 - Consulta do perfil do estudante autenticado.
 - Salvamento do resultado e das respostas de um simulado.
@@ -79,6 +80,12 @@ Os emails (código de confirmação do cadastro e recuperação de senha) saem p
 - **API HTTP da Brevo** (`api.brevo.com` está na allowlist do PythonAnywhere gratuito; exige remetente verificado e, para boa entrega, domínio próprio autenticado): defina `BREVO_API_KEY` e `MAIL_FROM`. Se `BREVO_API_KEY` estiver definida, ela tem prioridade sobre o SMTP.
 
 `MAIL_FROM` aceita `email@dominio` ou `Nome <email@dominio>`; no Gmail, use o mesmo endereço da conta de `SMTP_USERNAME`, e na Brevo, um remetente verificado. `FRONTEND_URL` é a origem pública do frontend e recebe o link `/?reset_token=...`. Na recuperação de senha, sem configuração ou em caso de falha no envio, a API mantém a resposta genérica e registra o erro no log do servidor. No cadastro, a falha no envio do código responde `503` (o aluno pode tentar de novo) e também é registrada no log. Nunca configure credenciais de email no frontend.
+
+### Login com Google
+
+`POST /api/login/google` recebe `{"credential": "<ID token>"}` gerado pelo botão do Google no frontend. O backend confere o token com a biblioteca `google-auth` (assinatura, validade, emissor e se o destinatário é o nosso ID de cliente) e exige que o Google tenha confirmado o email. Na primeira vez, liga a conta que já usa o mesmo email ou cria uma nova, sem senha conhecida (a pessoa pode criar uma em "Esqueci minha senha"). Depois disso a conta é encontrada pelo identificador do Google (`google_sub`), mesmo que o email mude.
+
+Configure `GOOGLE_CLIENT_ID` com o ID de cliente OAuth criado no Google Cloud (tipo "Aplicativo da Web"). Ele não é segredo e é o mesmo valor usado no frontend. Sem ele, a rota responde 503. A validação baixa as chaves públicas de `www.googleapis.com`, domínio liberado na conta gratuita do PythonAnywhere.
 
 Inicie o servidor:
 

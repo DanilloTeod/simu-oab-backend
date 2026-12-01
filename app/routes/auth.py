@@ -601,3 +601,132 @@ def editar_perfil():
             additional_claims={"auth_version": estudante.auth_version},
         ),
     }), 200
+
+
+# Login com Google
+# O front (Google Identity Services) entrega um ID token assinado pelo Google.
+# Aqui conferimos a assinatura, o destinatário (nosso ID de cliente) e se o
+# Google confirmou o email. Quem entra assim não precisa confirmar o email
+# por código, porque o Google já fez isso.
+GOOGLE_INDISPONIVEL = {"erro": "O login com Google não está disponível no momento."}
+GOOGLE_INVALIDO = {"erro": "Não foi possível entrar com o Google. Tente novamente."}
+
+
+def _ids_de_cliente_google():
+    return [
+        item.strip()
+        for item in os.getenv("GOOGLE_CLIENT_ID", "").split(",")
+        if item.strip()
+    ]
+
+
+def _verificar_token_google(credencial, ids_de_cliente):
+    """Devolve os dados do token ou levanta ValueError se ele for inválido.
+
+    Falhas de rede ao buscar as chaves do Google sobem como TransportError.
+    """
+    from google.auth import exceptions
+    from google.auth.transport import requests as google_requests
+    from google.oauth2 import id_token
+
+    try:
+        return id_token.verify_oauth2_token(
+            credencial,
+            google_requests.Request(),
+            audience=ids_de_cliente,
+            clock_skew_in_seconds=10,
+        )
+    except exceptions.TransportError:
+        raise
+    except exceptions.GoogleAuthError as erro:
+        # Ex.: emissor diferente de accounts.google.com.
+        raise ValueError(str(erro)) from erro
+
+
+def _resposta_de_login(estudante):
+    token = create_access_token(
+        identity=str(estudante.id),
+        additional_claims={"auth_version": estudante.auth_version},
+    )
+    return {
+        "mensagem": "Login aprovado",
+        "token": token,
+        "estudante": {
+            "id": estudante.id,
+            "nome": estudante.nome,
+        },
+        "is_admin": estudante.is_admin,
+        "can_use_personal_theme": estudante_pode_usar_tema_pessoal(estudante),
+        "extra_themes": temas_extras_do_estudante(estudante),
+    }
+
+
+@auth_bp.route("/api/login/google", methods=["POST"])
+@limiter.limit("10 per minute")
+def login_google():
+    ids_de_cliente = _ids_de_cliente_google()
+    if not ids_de_cliente:
+        return jsonify(GOOGLE_INDISPONIVEL), 503
+
+    dados = request.get_json(silent=True)
+    credencial = dados.get("credential") if isinstance(dados, dict) else None
+    if not isinstance(credencial, str) or not credencial or len(credencial) > 4096:
+        return jsonify(GOOGLE_INVALIDO), 400
+
+    try:
+        info = _verificar_token_google(credencial, ids_de_cliente)
+    except ValueError:
+        return jsonify(GOOGLE_INVALIDO), 401
+    except Exception:
+        # Falha ao buscar as chaves públicas do Google (rede, proxy...).
+        current_app.logger.exception("Falha ao validar o token do Google.")
+        return jsonify(GOOGLE_INDISPONIVEL), 503
+
+    sub = info.get("sub")
+    email = info.get("email")
+    if (
+        not isinstance(sub, str) or not sub
+        or not isinstance(email, str)
+        or info.get("email_verified") is not True
+    ):
+        return jsonify({
+            "erro": "Sua conta Google não tem um email confirmado."
+        }), 401
+    email = email.strip().lower()
+    if len(email) > 150 or not email_valido(email):
+        return jsonify({"erro": "Este email não pode ser usado no site."}), 400
+
+    estudante = Estudante.query.filter_by(google_sub=sub).first()
+    if estudante is None:
+        # Primeira vez com Google: liga à conta que já usa o mesmo email.
+        # É seguro porque o Google confirmou que a pessoa é dona do email.
+        estudante = Estudante.query.filter_by(email=email).first()
+        if estudante is not None:
+            if estudante.google_sub and estudante.google_sub != sub:
+                return jsonify({
+                    "erro": "Este email já está ligado a outra conta Google."
+                }), 409
+            estudante.google_sub = sub
+
+    if estudante is not None and estudante.is_deleted:
+        return jsonify({"erro": "Esta conta foi excluída."}), 403
+
+    if estudante is None:
+        nome = info.get("name") if isinstance(info.get("name"), str) else ""
+        nome = nome.strip()[:120] or email.split("@")[0][:120]
+        estudante = Estudante(nome=nome, email=email, google_sub=sub)
+        # Conta sem senha conhecida; a pessoa pode criar uma em
+        # "Esqueci minha senha" se quiser entrar também por email e senha.
+        estudante.set_senha(secrets.token_urlsafe(32))
+        db.session.add(estudante)
+
+    if email_configurado_como_admin(estudante.email) and not estudante.is_admin:
+        estudante.is_admin = True
+    estudante.last_activity_at = datetime.now(timezone.utc)
+    try:
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify(GOOGLE_INVALIDO), 409
+
+    return jsonify(_resposta_de_login(estudante)), 200

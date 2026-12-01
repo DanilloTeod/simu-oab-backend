@@ -14,3 +14,14 @@ python-dotenv==1.2.4
 SQLAlchemy==2.1.5
 typing_extensions==4.16.0
 Werkzeug==3.1.9
+certifi==2026.11.20
+cffi==2.1.1
+charset-normalizer==3.5.3
+cryptography==50.0.2
+google-auth==2.63.1
+idna==3.20
+pyasn1==0.6.5
+pyasn1_modules==0.4.2
+pycparser==3.12
+requests==2.34.2
+urllib3==2.8.0
