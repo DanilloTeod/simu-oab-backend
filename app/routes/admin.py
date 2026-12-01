@@ -318,6 +318,7 @@ def excluir_usuario_admin(estudante_id):
     ).update({"estudante_id": None}, synchronize_session=False)
     estudante.nome = "Conta excluída"
     estudante.email = f"excluida-{estudante.id}@invalid.invalid"
+    estudante.google_sub = None
     estudante.is_admin = False
     estudante.is_deleted = True
     estudante.set_senha(secrets.token_urlsafe(32))

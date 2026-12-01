@@ -5,6 +5,7 @@ API REST para cadastro e autenticação de estudantes e persistência dos result
 ## Funcionalidades
 
 - Cadastro de estudantes com senha armazenada como hash.
+- Login com Google (ID token conferido no servidor).
 - Login e emissão de token JWT com validade técnica de 8 horas (renovado durante o uso) e expiração por uma hora sem atividade.
 - Consulta do perfil do estudante autenticado.
 - Salvamento do resultado e das respostas de um simulado.
@@ -72,6 +73,12 @@ Configure Redis ou outro armazenamento compartilhado no deploy com múltiplos
 workers. Atrás de proxy reverso (ex.: PythonAnywhere), defina `TRUSTED_PROXIES=1` para que o limite use o IP real do cliente; deixe `0` se o app for exposto diretamente.
 
 O envio da recuperação de senha usa `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` e `MAIL_FROM`; `SMTP_PORT` assume `587` e `SMTP_USE_TLS` assume `true` quando omitidos. `SMTP_USE_TLS=false` desativa STARTTLS e deve ser usado somente quando o servidor SMTP estiver em uma rede confiável. `FRONTEND_URL` é a origem pública do frontend e recebe o link `/?reset_token=...`. Sem configuração SMTP ou em caso de falha no envio, a API mantém a resposta genérica e registra o erro para diagnóstico no log do servidor; nunca configure credenciais SMTP no frontend.
+
+### Login com Google
+
+`POST /api/login/google` recebe `{"credential": "<ID token>"}` gerado pelo botão do Google no frontend. O backend confere o token com a biblioteca `google-auth` (assinatura, validade, emissor e se o destinatário é o nosso ID de cliente) e exige que o Google tenha confirmado o email. Na primeira vez, liga a conta que já usa o mesmo email ou cria uma nova, sem senha conhecida (a pessoa pode criar uma em "Esqueci minha senha"). Depois disso a conta é encontrada pelo identificador do Google (`google_sub`), mesmo que o email mude.
+
+Configure `GOOGLE_CLIENT_ID` com o ID de cliente OAuth criado no Google Cloud (tipo "Aplicativo da Web"). Ele não é segredo e é o mesmo valor usado no frontend. Sem ele, a rota responde 503. A validação baixa as chaves públicas de `www.googleapis.com`, domínio liberado na conta gratuita do PythonAnywhere.
 
 Inicie o servidor:
 
