@@ -1449,3 +1449,26 @@ def test_envio_pela_brevo_usa_api_http(monkeypatch):
     assert corpo["sender"] == {"email": "simulado@example.com", "name": "Simulado OAB"}
     assert corpo["to"] == [{"email": "ana@example.com"}]
     assert corpo["htmlContent"] == "<p>Texto</p>"
+
+
+def test_cadastro_envia_codigo_por_smtp_sem_brevo(client, monkeypatch):
+    # Caminho do Gmail: só variáveis SMTP_*, nenhuma variável da Brevo.
+    monkeypatch.delenv("BREVO_API_KEY", raising=False)
+    monkeypatch.setenv("SMTP_HOST", "smtp.gmail.com")
+    monkeypatch.setenv("MAIL_FROM", "Simu-OAB <simuoabsupport@gmail.com>")
+    fabrica, servidor = smtp_mock(monkeypatch)
+
+    resposta = client.post("/api/cadastro", json=CADASTRO_BASE)
+
+    assert resposta.status_code == 202
+    fabrica.assert_called_once_with("smtp.gmail.com", 587, timeout=10)
+    servidor.starttls.assert_called_once()
+    servidor.login.assert_called_once_with("test-user", "test-password")
+    mensagem = servidor.send_message.call_args.args[0]
+    assert mensagem["To"] == "ana@example.com"
+    assert mensagem["From"] == "Simu-OAB <simuoabsupport@gmail.com>"
+    codigo = re.search(r"\b(\d{6})\b", mensagem["Subject"]).group(1)
+    assert codigo in mensagem.get_body(("plain",)).get_content()
+    assert client.post("/api/cadastro/confirmar", json={
+        "email": "ana@example.com", "codigo": codigo,
+    }).status_code == 201

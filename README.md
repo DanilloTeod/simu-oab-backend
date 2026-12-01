@@ -53,7 +53,7 @@ JWT_SECRET_KEY=<cole-aqui-o-valor-aleatorio-gerado>
 DATABASE_URL=sqlite:///banco_dados.db
 FRONTEND_ORIGINS=http://localhost:5173,https://simu-oab.vercel.app
 RATELIMIT_STORAGE_URI=memory://
-# Email: use BREVO_API_KEY (recomendado no PythonAnywhere) OU as variáveis SMTP_*
+# Email: use as variáveis SMTP_* (ex.: Gmail com senha de app) OU BREVO_API_KEY
 BREVO_API_KEY=
 SMTP_HOST=smtp.example.com
 SMTP_PORT=587
@@ -75,10 +75,10 @@ workers. Atrás de proxy reverso (ex.: PythonAnywhere), defina `TRUSTED_PROXIES=
 
 Os emails (código de confirmação do cadastro e recuperação de senha) saem pelo módulo `app/email.py`, de um destes jeitos:
 
-- **API HTTP da Brevo** (recomendado no PythonAnywhere gratuito, que só permite saída HTTP para domínios da allowlist, e `api.brevo.com` está nela): defina `BREVO_API_KEY` e `MAIL_FROM`. Se `BREVO_API_KEY` estiver definida, ela tem prioridade sobre o SMTP.
-- **SMTP** (ex.: Gmail com senha de app): `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` e `MAIL_FROM`; `SMTP_PORT` assume `587` e `SMTP_USE_TLS` assume `true` quando omitidos. `SMTP_USE_TLS=false` desativa STARTTLS e deve ser usado somente quando o servidor SMTP estiver em uma rede confiável.
+- **SMTP**, por exemplo o Gmail com senha de app (`SMTP_HOST=smtp.gmail.com`; o PythonAnywhere gratuito bloqueia SMTP, mas abre exceção para o Gmail): `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` e `MAIL_FROM`; `SMTP_PORT` assume `587` e `SMTP_USE_TLS` assume `true` quando omitidos. `SMTP_USE_TLS=false` desativa STARTTLS e deve ser usado somente quando o servidor SMTP estiver em uma rede confiável.
+- **API HTTP da Brevo** (`api.brevo.com` está na allowlist do PythonAnywhere gratuito; exige remetente verificado e, para boa entrega, domínio próprio autenticado): defina `BREVO_API_KEY` e `MAIL_FROM`. Se `BREVO_API_KEY` estiver definida, ela tem prioridade sobre o SMTP.
 
-`MAIL_FROM` aceita `email@dominio` ou `Nome <email@dominio>`; na Brevo, o endereço precisa ser um remetente verificado na conta. `FRONTEND_URL` é a origem pública do frontend e recebe o link `/?reset_token=...`. Na recuperação de senha, sem configuração ou em caso de falha no envio, a API mantém a resposta genérica e registra o erro no log do servidor. No cadastro, a falha no envio do código responde `503` (o aluno pode tentar de novo) e também é registrada no log. Nunca configure credenciais de email no frontend.
+`MAIL_FROM` aceita `email@dominio` ou `Nome <email@dominio>`; no Gmail, use o mesmo endereço da conta de `SMTP_USERNAME`, e na Brevo, um remetente verificado. `FRONTEND_URL` é a origem pública do frontend e recebe o link `/?reset_token=...`. Na recuperação de senha, sem configuração ou em caso de falha no envio, a API mantém a resposta genérica e registra o erro no log do servidor. No cadastro, a falha no envio do código responde `503` (o aluno pode tentar de novo) e também é registrada no log. Nunca configure credenciais de email no frontend.
 
 Inicie o servidor:
 

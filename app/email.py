@@ -2,11 +2,11 @@
 
 Dois jeitos de enviar, escolhidos pelas variáveis de ambiente:
 
-1. API HTTP da Brevo (recomendado no PythonAnywhere gratuito, que só libera
-   saída HTTP para domínios da allowlist; api.brevo.com está nela):
-   defina BREVO_API_KEY e MAIL_FROM.
-2. SMTP (ex.: Gmail com senha de app): defina SMTP_HOST, SMTP_USERNAME,
+1. SMTP (ex.: Gmail com senha de app; o PythonAnywhere gratuito bloqueia
+   SMTP, mas abre exceção para o Gmail): defina SMTP_HOST, SMTP_USERNAME,
    SMTP_PASSWORD e MAIL_FROM; SMTP_PORT assume 587 e SMTP_USE_TLS assume true.
+2. API HTTP da Brevo (api.brevo.com está na allowlist do PythonAnywhere
+   gratuito): defina BREVO_API_KEY e MAIL_FROM.
 
 Se BREVO_API_KEY estiver definida, ela tem prioridade sobre o SMTP.
 """
