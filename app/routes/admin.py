@@ -26,6 +26,22 @@ def nome_conta_excluida(estudante_id):
 PRESENCE_RETENTION = timedelta(days=1)
 
 
+def apagar_historico(estudante_id):
+    """Apaga de vez os simulados e as respostas do "revisar erros".
+
+    As estatísticas, o gráfico de evolução e a lista de erros para revisar
+    são calculados a partir dessas duas tabelas, então somem junto.
+    Devolve quantas linhas foram apagadas de cada uma. Não faz commit.
+    """
+    simulados = ResultadoSimulado.query.filter_by(
+        estudante_id=estudante_id
+    ).delete(synchronize_session=False)
+    revisoes = RespostaRevisao.query.filter_by(
+        estudante_id=estudante_id
+    ).delete(synchronize_session=False)
+    return simulados, revisoes
+
+
 def email_inicial_admin(email):
     emails = {
         item.strip().lower()
@@ -347,12 +363,7 @@ def excluir_usuario_admin(estudante_id):
         estudante_id=estudante.id
     ).update({"estudante_id": None}, synchronize_session=False)
     if destino == "apagar":
-        ResultadoSimulado.query.filter_by(
-            estudante_id=estudante.id
-        ).delete(synchronize_session=False)
-        RespostaRevisao.query.filter_by(
-            estudante_id=estudante.id
-        ).delete(synchronize_session=False)
+        apagar_historico(estudante.id)
     # A linha do estudante continua (marcada como excluída) para que o id
     # nunca seja reaproveitado por outra conta e os tokens antigos sigam
     # recusados.
@@ -372,6 +383,28 @@ def excluir_usuario_admin(estudante_id):
             f"{estudante.nome}."
         )
     return jsonify({"mensagem": mensagem, "simulados": destino}), 200
+
+
+@admin_bp.route("/api/admin/users/<int:estudante_id>/history", methods=["DELETE"])
+@jwt_required()
+def apagar_historico_usuario(estudante_id):
+    """Apaga todo o histórico de simulados e questões, mantendo a conta."""
+    _, erro = exigir_admin()
+    if erro:
+        return erro
+
+    estudante = db.session.get(Estudante, estudante_id)
+    if not estudante:
+        return jsonify({"erro": "Conta não encontrada."}), 404
+
+    simulados, revisoes = apagar_historico(estudante.id)
+    db.session.commit()
+
+    return jsonify({
+        "mensagem": "Histórico de simulados e questões apagado.",
+        "simulados_apagados": simulados,
+        "revisoes_apagadas": revisoes,
+    }), 200
 
 
 @admin_bp.route("/api/admin/users/<int:estudante_id>", methods=["PATCH"])

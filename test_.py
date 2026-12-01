@@ -769,6 +769,77 @@ def test_exclusao_com_simulados_apaga_simulados_e_revisoes(client, app):
     assert painel["deleted_students"] == []
 
 
+def test_admin_apaga_historico_e_mantem_conta(client, app):
+    estudante_id = app.config["TEST_STUDENT_ID"]
+    admin_token = token_para(app, app.config["TEST_ADMIN_ID"])
+    with app.app_context():
+        db.session.add(RespostaRevisao(
+            estudante_id=estudante_id,
+            edicao_prova=47,
+            question_id=1,
+            materia="etica",
+            alternativa_marcada="a",
+            acertou=False,
+        ))
+        db.session.commit()
+
+    resposta = client.delete(
+        f"/api/admin/users/{estudante_id}/history",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resposta.status_code == 200
+    corpo = resposta.get_json()
+    assert corpo["simulados_apagados"] == 1
+    assert corpo["revisoes_apagadas"] == 1
+
+    with app.app_context():
+        estudante = db.session.get(Estudante, estudante_id)
+        assert estudante.is_deleted is False
+        assert estudante.nome == "Aluna"
+        assert ResultadoSimulado.query.filter_by(
+            estudante_id=estudante_id
+        ).count() == 0
+        assert RespostaRevisao.query.filter_by(
+            estudante_id=estudante_id
+        ).count() == 0
+
+    painel = client.get(
+        "/api/admin/dashboard",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    ).get_json()
+    assert painel["summary"]["total_simulations"] == 0
+    # A conta continua funcionando normalmente.
+    login = client.post("/api/login", json={
+        "email": "aluna@example.com",
+        "senha": "senha-de-teste",
+    })
+    assert login.status_code == 200
+
+
+def test_historico_so_pode_ser_apagado_por_admin(client, app):
+    estudante_id = app.config["TEST_STUDENT_ID"]
+    aluna_token = token_para(app, estudante_id)
+
+    resposta = client.delete(
+        f"/api/admin/users/{estudante_id}/history",
+        headers={"Authorization": f"Bearer {aluna_token}"},
+    )
+    assert resposta.status_code == 403
+    with app.app_context():
+        assert ResultadoSimulado.query.filter_by(
+            estudante_id=estudante_id
+        ).count() == 1
+
+
+def test_apagar_historico_de_conta_inexistente(client, app):
+    admin_token = token_para(app, app.config["TEST_ADMIN_ID"])
+    resposta = client.delete(
+        "/api/admin/users/9999/history",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resposta.status_code == 404
+
+
 def test_exclusao_recusa_destino_de_simulados_invalido(client, app):
     estudante_id = app.config["TEST_STUDENT_ID"]
     admin_token = token_para(app, app.config["TEST_ADMIN_ID"])

@@ -315,6 +315,7 @@ Todas as rotas abaixo exigem `Authorization: Bearer <jwt>` de um administrador. 
 | `PATCH /api/admin/users/<id>` | Atualiza nome, email e/ou senha da conta. |
 | `PATCH /api/admin/users/<id>/role` | Recebe `{"is_admin": true}` ou `false` para alterar a permissão. |
 | `DELETE /api/admin/users/<id>` | Remove nome, email e senha da conta, revoga os tokens e desassocia presenças; mantém os simulados anonimizados. |
+| `DELETE /api/admin/users/<id>/history` | Apaga de vez todos os simulados e respostas do "revisar erros" da conta (estatísticas e erros pendentes somem junto); a conta continua ativa. Devolve `simulados_apagados` e `revisoes_apagadas`. |
 
 O sistema impede excluir a própria conta ou remover/excluir o último administrador. Ao excluir uma conta, o registro interno é mantido como marcador sem dados pessoais para preservar a relação técnica com simulados existentes; ele não pode mais entrar e não aparece na lista de contas.
 
