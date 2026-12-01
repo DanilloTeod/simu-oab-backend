@@ -45,9 +45,13 @@ def _tentativas_do_aluno(estudante_id):
             question_id = resposta.get("question_id")
             if type(question_id) is not int:
                 continue
+            # No treino com várias edições, cada resposta guarda a sua.
+            edicao = resposta.get("edition")
+            if type(edicao) is not int:
+                edicao = simulado.edicao_prova
             tentativas.append((
                 (data, 0, simulado.id, ordem),
-                simulado.edicao_prova,
+                edicao,
                 question_id,
                 str(resposta.get("subject") or "indefinida"),
                 resposta.get("selected_option"),

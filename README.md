@@ -227,6 +227,8 @@ Rota protegida. Envie o cabeçalho `Authorization: Bearer <jwt>` e os dados usad
 
 `score`, `subject` e `is_correct` são opcionais e **ignorados**: o servidor corrige cada resposta com o próprio gabarito, para que a nota não possa ser forjada pelo navegador. Questões anuladas valem ponto para qualquer alternativa, como na OAB.
 
+**Treino por matéria com várias edições.** Envie `"edition": 0` e coloque a edição em cada resposta (`{"edition": 45, "question_id": 30, "selected_option": "c"}`). O servidor corrige cada resposta pelo gabarito da sua edição, guarda `edicao_prova = 0` e mantém a `edition` dentro de cada resposta salva, que o histórico devolve e a revisão de erros usa. O limite continua 80 questões.
+
 O resultado fica associado ao estudante identificado pelo token. Resposta `201`, com a nota e as respostas já corrigidas:
 
 ```json
