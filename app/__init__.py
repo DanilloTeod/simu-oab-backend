@@ -271,6 +271,11 @@ def _migrar_colunas_de_contas():
             "CREATE INDEX IF NOT EXISTS ix_resultado_simulado_data_envio "
             "ON resultado_simulado (data_envio)"
         ))
+        # Contas excluídas antes do apelido userdeleted<id>.
+        conexao.execute(text(
+            "UPDATE estudante SET nome = 'userdeleted' || id "
+            "WHERE is_deleted = 1 AND nome = 'Conta excluída'"
+        ))
 
 
 def _configurar_administradores_iniciais():

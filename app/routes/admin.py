@@ -8,7 +8,7 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.date_utils import isoformat_utc
-from app.models import Estudante, Presenca, ResultadoSimulado
+from app.models import Estudante, Presenca, RespostaRevisao, ResultadoSimulado
 from app.temas import TEMAS_EXTRAS, normalizar_temas
 from app.validators import email_valido, erro_de_senha
 from app.extensions import limiter
@@ -16,6 +16,13 @@ from app.extensions import limiter
 
 admin_bp = Blueprint("admin", __name__)
 ONLINE_WINDOW = timedelta(minutes=2)
+# O que fazer com os simulados ao excluir uma conta (?simulados=...).
+DESTINOS_SIMULADOS = {"manter", "apagar"}
+
+
+def nome_conta_excluida(estudante_id):
+    """Apelido que substitui o nome de quem teve a conta excluída."""
+    return f"userdeleted{estudante_id}"
 PRESENCE_RETENTION = timedelta(days=1)
 
 
@@ -167,6 +174,23 @@ def dashboard_admin():
             for estudante in estudantes
             if estudante.id in presencas_por_estudante
         ],
+        # Contas excluídas que mantiveram os simulados, já anonimizadas.
+        "deleted_students": [
+            {
+                "id": estudante.id,
+                "name": estudante.nome,
+                "simulations": simulados_por_estudante[estudante.id],
+            }
+            for estudante in (
+                Estudante.query
+                .filter(
+                    Estudante.is_deleted.is_(True),
+                    Estudante.id.in_(list(simulados_por_estudante)),
+                )
+                .order_by(Estudante.id.asc())
+                .all()
+            )
+        ],
         "students": [
             {
                 "id": estudante.id,
@@ -289,6 +313,12 @@ def excluir_usuario_admin(estudante_id):
     if erro:
         return erro
 
+    destino = request.args.get("simulados", "manter")
+    if destino not in DESTINOS_SIMULADOS:
+        return jsonify({
+            "erro": "Escolha se os simulados serão mantidos ou apagados."
+        }), 400
+
     if administrador.id == estudante_id:
         return jsonify({
             "erro": "Não é possível excluir a própria conta administrativa."
@@ -316,7 +346,17 @@ def excluir_usuario_admin(estudante_id):
     db.session.query(Presenca).filter_by(
         estudante_id=estudante.id
     ).update({"estudante_id": None}, synchronize_session=False)
-    estudante.nome = "Conta excluída"
+    if destino == "apagar":
+        ResultadoSimulado.query.filter_by(
+            estudante_id=estudante.id
+        ).delete(synchronize_session=False)
+        RespostaRevisao.query.filter_by(
+            estudante_id=estudante.id
+        ).delete(synchronize_session=False)
+    # A linha do estudante continua (marcada como excluída) para que o id
+    # nunca seja reaproveitado por outra conta e os tokens antigos sigam
+    # recusados.
+    estudante.nome = nome_conta_excluida(estudante.id)
     estudante.email = f"excluida-{estudante.id}@invalid.invalid"
     estudante.google_sub = None
     estudante.is_admin = False
@@ -324,12 +364,14 @@ def excluir_usuario_admin(estudante_id):
     estudante.set_senha(secrets.token_urlsafe(32))
     db.session.commit()
 
-    return jsonify({
-        "mensagem": (
-            "Conta anonimizada e removida. Os simulados foram preservados "
-            "sem dados pessoais."
+    if destino == "apagar":
+        mensagem = "Conta excluída junto com todos os simulados e respostas."
+    else:
+        mensagem = (
+            f"Conta excluída. Os simulados foram mantidos como "
+            f"{estudante.nome}."
         )
-    }), 200
+    return jsonify({"mensagem": mensagem, "simulados": destino}), 200
 
 
 @admin_bp.route("/api/admin/users/<int:estudante_id>", methods=["PATCH"])
