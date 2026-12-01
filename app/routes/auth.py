@@ -534,19 +534,25 @@ def editar_perfil():
         return jsonify({"erro": "Informe os dados do perfil em formato JSON."}), 400
     if not set(dados).issubset(campos_permitidos):
         return jsonify({"erro": "A solicitação contém campos não permitidos."}), 400
-    if "senha_atual" not in dados:
-        return jsonify({
-            "erro": "Informe a senha atual para atualizar o perfil."
-        }), 400
     if not ({"nome", "email", "nova_senha"} & set(dados)):
         return jsonify({"erro": "Informe ao menos um dado para atualizar."}), 400
-    if not isinstance(dados["senha_atual"], str):
+    # Trocar só o nome não mexe no acesso à conta, então não pede senha
+    # (e também funciona para quem entrou com o Google e não tem senha).
+    # Email e senha continuam exigindo a senha atual.
+    muda_acesso = bool({"email", "nova_senha"} & set(dados))
+    if muda_acesso and "senha_atual" not in dados:
+        return jsonify({
+            "erro": "Informe a senha atual para alterar o email ou a senha."
+        }), 400
+    if "senha_atual" in dados and not isinstance(dados["senha_atual"], str):
         return jsonify({"erro": "Senha atual incorreta."}), 401
 
     estudante = db.session.get(Estudante, int(get_jwt_identity()))
     if not estudante or estudante.is_deleted:
         return jsonify({"erro": "Estudante não encontrado."}), 404
-    if not estudante.verificar_senha(dados["senha_atual"]):
+    if "senha_atual" in dados and not estudante.verificar_senha(
+        dados["senha_atual"]
+    ):
         return jsonify({"erro": "Senha atual incorreta."}), 401
 
     if "nome" in dados:
@@ -582,7 +588,9 @@ def editar_perfil():
         estudante.set_senha(senha)
 
     estudante.last_activity_at = datetime.now(timezone.utc)
-    estudante.auth_version += 1
+    # Só email ou senha novos derrubam as sessões dos outros dispositivos.
+    if muda_acesso:
+        estudante.auth_version += 1
     try:
         db.session.commit()
     except IntegrityError:

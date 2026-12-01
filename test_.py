@@ -440,10 +440,32 @@ def test_estudante_atualiza_perfil_com_senha_atual_e_revoga_token(
     }).status_code == 200
 
 
+def test_estudante_troca_so_o_nome_sem_senha_e_continua_logado(client, app):
+    estudante_id = app.config["TEST_STUDENT_ID"]
+    token = token_para(app, estudante_id)
+    resposta = client.patch(
+        "/api/perfil",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"nome": "  Nome Novo  "},
+    )
+
+    assert resposta.status_code == 200
+    assert resposta.get_json()["estudante"]["nome"] == "Nome Novo"
+    # O token antigo continua valendo: trocar o nome não encerra sessões.
+    perfil = client.get(
+        "/api/perfil",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+    assert perfil.status_code == 200
+    assert perfil.get_json()["nome"] == "Nome Novo"
+
+
 @pytest.mark.parametrize(
     ("dados", "status"),
     [
-        ({"nome": "Nova"}, 400),
+        ({"email": "nova@example.com"}, 400),
+        ({"nova_senha": "senha-nova-segura"}, 400),
+        ({"nome": "   "}, 400),
         ({"nome": "Nova", "senha_atual": "incorreta"}, 401),
         ({"email": "invalido", "senha_atual": "senha-de-teste"}, 400),
         (
