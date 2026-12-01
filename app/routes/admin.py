@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.date_utils import isoformat_utc
 from app.models import Estudante, Presenca, ResultadoSimulado
+from app.temas import TEMAS_EXTRAS, normalizar_temas
 from app.validators import email_valido, erro_de_senha
 from app.extensions import limiter
 
@@ -173,6 +174,7 @@ def dashboard_admin():
                 "email": estudante.email,
                 "is_admin": estudante.is_admin,
                 "online": estudante.id in presencas_por_estudante,
+                "extra_themes": normalizar_temas(estudante.temas_extras),
                 "last_access": isoformat_utc(estudante.last_activity_at),
                 "simulations": simulados_por_estudante.get(estudante.id, []),
             }
@@ -386,4 +388,35 @@ def editar_usuario_admin(estudante_id):
             "name": estudante.nome,
             "email": estudante.email,
         },
+    }), 200
+
+
+@admin_bp.route("/api/admin/users/<int:estudante_id>/themes", methods=["PUT"])
+@jwt_required()
+def atualizar_temas_usuario(estudante_id):
+    _, erro = exigir_admin()
+    if erro:
+        return erro
+
+    dados = request.get_json(silent=True)
+    temas = dados.get("themes") if isinstance(dados, dict) else None
+    if not isinstance(temas, list) or not all(
+        isinstance(tema, str) for tema in temas
+    ):
+        return jsonify({"erro": "Informe themes como uma lista de temas."}), 400
+    desconhecidos = sorted(set(temas) - set(TEMAS_EXTRAS))
+    if desconhecidos:
+        return jsonify({
+            "erro": f"Tema desconhecido: {', '.join(desconhecidos)}."
+        }), 400
+
+    estudante = db.session.get(Estudante, estudante_id)
+    if not estudante or estudante.is_deleted:
+        return jsonify({"erro": "Conta não encontrada."}), 404
+
+    estudante.temas_extras = normalizar_temas(temas)
+    db.session.commit()
+    return jsonify({
+        "mensagem": "Temas atualizados.",
+        "extra_themes": estudante.temas_extras,
     }), 200

@@ -20,6 +20,8 @@ class Estudante(db.Model): # tabela estudante
         server_default=text("0"),
     )
     last_activity_at = db.Column(db.DateTime(timezone=True), nullable=True)
+    # Lista de temas extras liberados pelo admin (ids de app/temas.py).
+    temas_extras = db.Column(db.JSON, nullable=True)
 
     # salvando a senha hash
     senha_hash = db.Column(db.String(255), nullable=False)

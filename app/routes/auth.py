@@ -21,6 +21,7 @@ from werkzeug.security import generate_password_hash
 from app.extensions import db
 from app.extensions import limiter
 from app.models import Estudante
+from app.temas import temas_extras_do_estudante
 from app.validators import EMAIL_PATTERN, email_valido, erro_de_senha
 from flask_limiter.util import get_remote_address
 
@@ -108,10 +109,7 @@ def email_configurado_como_admin(email):
 
 
 def estudante_pode_usar_tema_pessoal(estudante):
-    return (
-        estudante.is_admin
-        or estudante.id in current_app.config["PERSONAL_THEME_STUDENT_IDS"]
-    )
+    return "personal" in temas_extras_do_estudante(estudante)
 
 
 # Cadastro público
@@ -227,6 +225,7 @@ def login():
         },
         "is_admin": estudante.is_admin,
         "can_use_personal_theme": estudante_pode_usar_tema_pessoal(estudante),
+        "extra_themes": temas_extras_do_estudante(estudante),
     }), 200
 
 
@@ -267,6 +266,7 @@ def perfil():
         "email": estudante.email,
         "is_admin": estudante.is_admin,
         "can_use_personal_theme": estudante_pode_usar_tema_pessoal(estudante),
+        "extra_themes": temas_extras_do_estudante(estudante),
     }), 200
 
 
