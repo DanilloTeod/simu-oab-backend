@@ -211,19 +211,16 @@ def dashboard_admin():
             for estudante in estudantes
             if estudante.id in presencas_por_estudante
         ],
-        # Contas excluídas que mantiveram os simulados, já anonimizadas.
+        # Todas as contas excluídas (já anonimizadas), com os simulados mantidos.
         "deleted_students": [
             {
                 "id": estudante.id,
                 "name": estudante.nome,
-                "simulations": simulados_por_estudante[estudante.id],
+                "simulations": simulados_por_estudante.get(estudante.id, []),
             }
             for estudante in (
                 Estudante.query
-                .filter(
-                    Estudante.is_deleted.is_(True),
-                    Estudante.id.in_(list(simulados_por_estudante)),
-                )
+                .filter(Estudante.is_deleted.is_(True))
                 .order_by(Estudante.id.asc())
                 .all()
             )

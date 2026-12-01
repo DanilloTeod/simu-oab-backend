@@ -766,7 +766,11 @@ def test_exclusao_com_simulados_apaga_simulados_e_revisoes(client, app):
         headers={"Authorization": f"Bearer {admin_token}"},
     ).get_json()
     assert painel["summary"]["total_simulations"] == 0
-    assert painel["deleted_students"] == []
+    assert painel["deleted_students"] == [{
+        "id": estudante_id,
+        "name": f"userdeleted{estudante_id}",
+        "simulations": [],
+    }]
 
 
 def test_admin_apaga_historico_e_mantem_conta(client, app):
