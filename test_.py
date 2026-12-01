@@ -1161,3 +1161,91 @@ def test_gabarito_do_servidor_cobre_edicoes_e_anuladas():
     assert gabaritos[42][43]["correta"] is None
     assert gabaritos[47][47]["correta"] is None
     assert gabaritos[45][1] == {"correta": "a", "materia": "etica"}
+
+
+def _login_aluna(client):
+    return client.post("/api/login", json={
+        "email": "aluna@example.com",
+        "senha": "senha-de-teste",
+    })
+
+
+def test_aluno_comum_comeca_sem_temas_extras(client):
+    resposta = _login_aluna(client)
+
+    assert resposta.status_code == 200
+    assert resposta.get_json()["extra_themes"] == []
+
+
+def test_administrador_recebe_todos_os_temas_extras(client):
+    resposta = client.post("/api/login", json={
+        "email": "admin@example.com",
+        "senha": "senha-de-teste",
+    })
+
+    assert resposta.get_json()["extra_themes"] == [
+        "mist", "mist-dark", "forest", "forest-dark", "plum", "personal",
+    ]
+
+
+def test_admin_libera_temas_para_um_aluno(client, app):
+    estudante_id = app.config["TEST_STUDENT_ID"]
+    admin = {"Authorization": f"Bearer {token_para(app, app.config['TEST_ADMIN_ID'])}"}
+
+    resposta = client.put(
+        f"/api/admin/users/{estudante_id}/themes",
+        headers=admin,
+        json={"themes": ["plum", "forest", "plum"]},
+    )
+    assert resposta.status_code == 200
+    assert resposta.get_json()["extra_themes"] == ["forest", "plum"]
+
+    dashboard = client.get("/api/admin/dashboard", headers=admin).get_json()
+    aluna = next(item for item in dashboard["students"] if item["id"] == estudante_id)
+    assert aluna["extra_themes"] == ["forest", "plum"]
+
+    login = _login_aluna(client).get_json()
+    assert login["extra_themes"] == ["forest", "plum"]
+    assert login["can_use_personal_theme"] is False
+    perfil = client.get(
+        "/api/perfil",
+        headers={"Authorization": f"Bearer {login['token']}"},
+    )
+    assert perfil.get_json()["extra_themes"] == ["forest", "plum"]
+
+    client.put(
+        f"/api/admin/users/{estudante_id}/themes",
+        headers=admin,
+        json={"themes": ["personal"]},
+    )
+    login = _login_aluna(client).get_json()
+    assert login["extra_themes"] == ["personal"]
+    assert login["can_use_personal_theme"] is True
+
+    client.put(
+        f"/api/admin/users/{estudante_id}/themes",
+        headers=admin,
+        json={"themes": []},
+    )
+    assert _login_aluna(client).get_json()["extra_themes"] == []
+
+
+def test_tema_pessoal_pelo_env_aparece_nos_temas_extras(client, app):
+    app.config["PERSONAL_THEME_STUDENT_IDS"] = frozenset({app.config["TEST_STUDENT_ID"]})
+
+    assert _login_aluna(client).get_json()["extra_themes"] == ["personal"]
+
+
+def test_liberar_temas_valida_entrada_e_permissao(client, app):
+    estudante_id = app.config["TEST_STUDENT_ID"]
+    admin = {"Authorization": f"Bearer {token_para(app, app.config['TEST_ADMIN_ID'])}"}
+    aluna = {"Authorization": f"Bearer {token_para(app, estudante_id)}"}
+    rota = f"/api/admin/users/{estudante_id}/themes"
+
+    assert client.put(rota, headers=aluna, json={"themes": ["plum"]}).status_code == 403
+    assert client.put(rota, headers=admin, json={"themes": "plum"}).status_code == 400
+    assert client.put(rota, headers=admin, json={"themes": ["neon"]}).status_code == 400
+    assert client.put(rota, headers=admin, json={"themes": ["ocean"]}).status_code == 400
+    assert client.put(
+        "/api/admin/users/9999/themes", headers=admin, json={"themes": []}
+    ).status_code == 404

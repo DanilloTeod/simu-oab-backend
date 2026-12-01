@@ -250,6 +250,10 @@ def _migrar_colunas_de_contas():
             conexao.execute(text(
                 "ALTER TABLE estudante ADD COLUMN last_activity_at DATETIME"
             ))
+        if "temas_extras" not in colunas:
+            conexao.execute(text(
+                "ALTER TABLE estudante ADD COLUMN temas_extras JSON"
+            ))
         conexao.execute(text(
             "CREATE INDEX IF NOT EXISTS ix_resultado_simulado_estudante_id "
             "ON resultado_simulado (estudante_id)"
