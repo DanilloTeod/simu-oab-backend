@@ -188,3 +188,12 @@ def test_so_admin_usa_os_emails_de_teste(client, app):
     aluno = _auth(app, "TEST_STUDENT_ID")
     assert client.get("/api/admin/emails", headers=aluno).status_code == 403
     assert client.post("/api/admin/emails/agradecimento/teste", headers=aluno).status_code == 403
+
+
+def test_teste_de_email_vai_para_o_endereco_escolhido(client, app, monkeypatch):
+    _, servidor = smtp_mock(monkeypatch)
+    admin = _auth(app, "TEST_ADMIN_ID")
+    resposta = client.post("/api/admin/emails/agradecimento/teste", json={"para": " outro@example.com "}, headers=admin)
+    assert resposta.status_code == 200
+    assert _enviados(servidor)[-1]["To"] == "outro@example.com"
+    assert client.post("/api/admin/emails/agradecimento/teste", json={"para": "x"}, headers=admin).status_code == 400
