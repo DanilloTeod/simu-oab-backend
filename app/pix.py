@@ -12,7 +12,7 @@ from decimal import Decimal, InvalidOperation
 
 TIPOS_CHAVE = ("cpf", "cnpj", "email", "telefone", "aleatoria")
 LOCAIS = ("inicio", "rodape", "menu")
-MAX_VALORES = 4
+MAX_VALORES = 8
 VALOR_MAXIMO = Decimal("9999.99")
 
 LIMITES = {
