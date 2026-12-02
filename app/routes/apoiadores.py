@@ -6,7 +6,6 @@ O Pix com chave fixa não avisa o site quando alguém paga. Então:
 3. O admin confere no extrato do banco e clica em "Enviar agradecimento"
    (POST /api/admin/apoiadores/<id>/agradecer), que manda o email.
 """
-import base64
 import logging
 import math
 from datetime import datetime, timezone
@@ -17,7 +16,7 @@ from flask_jwt_extended import jwt_required
 from app import emails
 from app.date_utils import isoformat_utc
 from app.email import email_configurado, enviar
-from app.email_layout import url_do_site
+from app.email_layout import html_com_imagens_embutidas, url_do_site
 from app.extensions import db, limiter
 from app.models import Apoiador
 from app.routes.admin import exigir_admin
@@ -194,19 +193,16 @@ def remover_apoiador(apoiador_id):
 @apoiadores_bp.route("/api/admin/apoiadores/previa-email", methods=["GET"])
 @jwt_required()
 def previa_do_agradecimento():
-    """O email de agradecimento como o apoiador vai ver (para o painel admin).
-
-    As imagens vão como data: URI, porque cid: só funciona dentro do email.
-    """
+    """O email de agradecimento como o apoiador vai ver (para o painel admin)."""
     _, erro = exigir_admin()
     if erro:
         return erro
     nome = _texto(request.args.get("nome"), MAX_NOME) or "Maria Silva"
     email = emails.agradecimento(nome)
-    html = email.html
-    for imagem in email.imagens:
-        dados = base64.b64encode(imagem.conteudo()).decode("ascii")
-        html = html.replace(f"cid:{imagem.cid}", f"data:image/{imagem.tipo};base64,{dados}")
-    resposta = jsonify({"assunto": email.assunto, "html": html, "texto": email.texto})
+    resposta = jsonify({
+        "assunto": email.assunto,
+        "html": html_com_imagens_embutidas(email),
+        "texto": email.texto,
+    })
     resposta.headers["Cache-Control"] = "no-store"
     return resposta

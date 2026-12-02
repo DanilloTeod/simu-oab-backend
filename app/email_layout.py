@@ -10,6 +10,7 @@ outro servidor. As imagens são geradas por scripts/imagens_email/gerar.mjs.
 
 Cada email também tem uma versão em texto puro, para quem não vê HTML.
 """
+import base64
 import os
 from dataclasses import dataclass, field
 from html import escape
@@ -256,3 +257,15 @@ def montar(assunto, conteudo_html, texto, *, resumo="", motivo="", destaque=None
     if site:
         texto += f"\n{site}"
     return EmailPronto(assunto=assunto, texto=texto + "\n", html=html, imagens=imagens)
+
+
+def html_com_imagens_embutidas(email):
+    """HTML do email com as imagens em data: URI, para prévias no navegador.
+
+    cid: só funciona dentro do email de verdade.
+    """
+    html = email.html
+    for imagem in email.imagens:
+        dados = base64.b64encode(imagem.conteudo()).decode("ascii")
+        html = html.replace(f"cid:{imagem.cid}", f"data:image/{imagem.tipo};base64,{dados}")
+    return html

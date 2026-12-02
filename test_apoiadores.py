@@ -161,3 +161,30 @@ def test_todos_os_emails_levam_a_logo(client, monkeypatch):
     assert len(enviados) == 2
     for email in enviados:
         assert "cid:logo-simu-oab" in email.get_body(("html",)).get_content()
+
+
+def test_admin_ve_e_envia_teste_de_cada_modelo_de_email(client, app, monkeypatch):
+    _, servidor = smtp_mock(monkeypatch)
+    admin = _auth(app, "TEST_ADMIN_ID")
+    lista = client.get("/api/admin/emails", headers=admin).get_json()
+    ids = [modelo["id"] for modelo in lista["modelos"]]
+    assert ids[0] == "agradecimento" and len(ids) == 6
+    assert lista["seu_email"] == "admin@example.com"
+
+    for modelo_id in ids:
+        previa = client.get(f"/api/admin/emails/{modelo_id}/previa", headers=admin).get_json()
+        assert "data:image/png;base64," in previa["html"] and "cid:" not in previa["html"]
+        resposta = client.post(f"/api/admin/emails/{modelo_id}/teste", headers=admin)
+        assert resposta.status_code == 200, modelo_id
+
+    enviados = _enviados(servidor)
+    assert len(enviados) == 6
+    assert all(email["To"] == "admin@example.com" for email in enviados)
+    assert all(email["Subject"].startswith("[Teste] ") for email in enviados)
+    assert client.get("/api/admin/emails/nada/previa", headers=admin).status_code == 404
+
+
+def test_so_admin_usa_os_emails_de_teste(client, app):
+    aluno = _auth(app, "TEST_STUDENT_ID")
+    assert client.get("/api/admin/emails", headers=aluno).status_code == 403
+    assert client.post("/api/admin/emails/agradecimento/teste", headers=aluno).status_code == 403

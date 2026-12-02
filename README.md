@@ -339,6 +339,9 @@ Todas as rotas abaixo exigem `Authorization: Bearer <jwt>` de um administrador. 
 | `GET /api/admin/apoiadores` | Avisos de apoio ("Já fiz meu Pix"), pendentes primeiro, com `pendentes` e `email_configurado`. |
 | `POST /api/admin/apoiadores/<id>/agradecer` | Envia o email de agradecimento (com a arte e a logo) e marca como agradecido. Já agradecido responde `409`, a menos que receba `{"reenviar": true}`. Falha no envio responde `503` e não marca. |
 | `DELETE /api/admin/apoiadores/<id>` | Remove o aviso (ex.: Pix não encontrado no extrato). |
+| `GET /api/admin/emails` | Modelos de email do site (id, nome, quem recebe, assunto), o email do admin e se o envio está configurado. |
+| `GET /api/admin/emails/<id>/previa` | O modelo preenchido com dados de exemplo, em HTML com as imagens embutidas. |
+| `POST /api/admin/emails/<id>/teste` | Envia o exemplo para o email do próprio admin, com "[Teste]" no assunto (10 por minuto, 50 por dia). |
 | `GET /api/admin/apoiadores/previa-email?nome=` | O email de agradecimento em HTML, com as imagens embutidas, para a prévia no painel. |
 | `DELETE /api/admin/users/<id>/history` | Apaga de vez todos os simulados e respostas do "revisar erros" da conta (estatísticas e erros pendentes somem junto); a conta continua ativa. Devolve `simulados_apagados` e `revisoes_apagadas`. |
 
