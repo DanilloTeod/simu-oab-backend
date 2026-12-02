@@ -1,13 +1,13 @@
 """Painel admin → Emails: ver cada modelo de email e mandar um teste para si.
 
 Os exemplos usam dados fictícios; nada é gravado no banco. O teste vai
-sempre para o email da conta do próprio admin.
+para o email que o admin escolher (padrão: o da conta dele).
 """
 import logging
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
-from flask import Blueprint, jsonify
+from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
 
 from app import emails
@@ -15,6 +15,7 @@ from app.email import email_configurado, enviar
 from app.email_layout import html_com_imagens_embutidas, url_do_site
 from app.extensions import limiter
 from app.routes.admin import exigir_admin
+from app.validators import email_valido
 
 emails_admin_bp = Blueprint("emails_admin", __name__)
 logger = logging.getLogger(__name__)
@@ -144,13 +145,20 @@ def enviar_teste(modelo_id):
     modelo = _modelo(modelo_id)
     if modelo is None:
         return jsonify({"erro": "Modelo de email não encontrado."}), 404
+    dados = request.get_json(silent=True)
+    para = dados.get("para") if isinstance(dados, dict) else None
+    if para is None or (isinstance(para, str) and not para.strip()):
+        para = admin.email
+    elif not email_valido(para):
+        return jsonify({"erro": "Informe um email válido para receber o teste."}), 400
+    para = para.strip()
     if not email_configurado():
         return jsonify({"erro": "O envio de emails não está configurado no servidor."}), 503
     email = modelo[2](admin)
     email.assunto = f"[Teste] {email.assunto}"
     try:
-        enviar(admin.email, email)
+        enviar(para, email)
     except (OSError, RuntimeError):
         logger.exception("Falha ao enviar o email de teste %s.", modelo_id)
         return jsonify({"erro": "Não foi possível enviar o email agora. Tente de novo."}), 503
-    return jsonify({"mensagem": f"Email de teste enviado para {admin.email}."}), 200
+    return jsonify({"mensagem": f"Email de teste enviado para {para}."}), 200
