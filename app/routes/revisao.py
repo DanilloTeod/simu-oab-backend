@@ -13,6 +13,8 @@ from app.date_utils import isoformat_utc
 from app.extensions import db, limiter
 from app.models import RespostaRevisao, ResultadoSimulado
 from app.validators import validar_respostas_revisao
+from app.idempotencia import chave_do_pedido, registrar_envio, resposta_guardada
+from sqlalchemy.exc import IntegrityError
 
 revisao_bp = Blueprint('revisao', __name__)
 
@@ -156,10 +158,25 @@ def erros_pendentes():
 @limiter.limit("60 per hour")
 def salvar_revisao():
     estudante_id = int(get_jwt_identity())
+    # Mesmo esquema do salvar simulado: ver app/idempotencia.py.
+    chave, erro = chave_do_pedido()
+    if erro:
+        return jsonify({"erro": erro}), 400
+    if chave:
+        repetido = resposta_guardada(estudante_id, chave)
+        if repetido:
+            return repetido
+
     respostas, erro = validar_respostas_revisao(request.get_json(silent=True))
     if erro:
         return jsonify({"erro": erro}), 400
 
+    acertos = sum(resposta["is_correct"] for resposta in respostas)
+    corpo = {
+        "mensagem": "Revisão salva com sucesso!",
+        "answered": len(respostas),
+        "correct": acertos,
+    }
     try:
         agora = datetime.now(timezone.utc)
         db.session.add_all([
@@ -174,15 +191,20 @@ def salvar_revisao():
             )
             for resposta in respostas
         ])
+        if chave:
+            registrar_envio(estudante_id, chave, "revisao/salvar", corpo, 201)
         db.session.commit()
+    except IntegrityError:
+        # Outro envio com a mesma chave salvou primeiro (chegaram juntos).
+        db.session.rollback()
+        repetido = chave and resposta_guardada(estudante_id, chave)
+        if repetido:
+            return repetido
+        current_app.logger.exception("Falha ao salvar a revisão.")
+        return jsonify({"erro": "Falha ao salvar a revisão."}), 500
     except Exception:
         db.session.rollback()
         current_app.logger.exception("Falha ao salvar a revisão.")
         return jsonify({"erro": "Falha ao salvar a revisão."}), 500
 
-    acertos = sum(resposta["is_correct"] for resposta in respostas)
-    return jsonify({
-        "mensagem": "Revisão salva com sucesso!",
-        "answered": len(respostas),
-        "correct": acertos,
-    }), 201
+    return jsonify(corpo), 201

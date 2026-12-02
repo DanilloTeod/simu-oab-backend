@@ -151,3 +151,26 @@ class Apoiador(db.Model):
     agradecido_em = db.Column(db.DateTime(timezone=True), nullable=True)
     agradecido_por = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=True)
     envios = db.Column(db.Integer, nullable=False, default=0, server_default=text("0"))
+
+
+class EnvioProcessado(db.Model):
+    """Envios já salvos, pela chave de idempotência que o front manda.
+
+    O front pode mandar o mesmo simulado mais de uma vez: quando o servidor
+    salva mas a resposta se perde (Reload no meio do caminho, internet que
+    cai) ou quando a fila do navegador reenvia depois que o servidor volta.
+    Cada envio leva uma chave única no header Idempotency-Key; se a chave já
+    está aqui, o servidor devolve a mesma resposta da primeira vez em vez de
+    salvar de novo. Ver app/idempotencia.py.
+    """
+    __table_args__ = (
+        db.UniqueConstraint("estudante_id", "chave", name="uq_envio_processado_chave"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    estudante_id = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=False, index=True)
+    chave = db.Column(db.String(64), nullable=False)
+    rota = db.Column(db.String(80), nullable=False)
+    status = db.Column(db.Integer, nullable=False)
+    resposta = db.Column(db.JSON, nullable=False)
+    criado_em = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), nullable=False, index=True)

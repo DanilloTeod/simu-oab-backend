@@ -6,6 +6,8 @@ from flask_jwt_extended import jwt_required, get_jwt_identity # função que ger
 from app.models import RespostaRevisao, ResultadoSimulado
 from app.date_utils import isoformat_utc
 from app.validators import validar_simulado
+from app.idempotencia import chave_do_pedido, registrar_envio, resposta_guardada
+from sqlalchemy.exc import IntegrityError
 
 from flask import Blueprint, request, jsonify, current_app # importa blueprint (planta baixa)
                                             # agrupa rotas do mesmo assunto
@@ -22,6 +24,16 @@ def salvar_simulado():
     # verificar quem é o estudante logado pelo token
     estudante_logado_id = int(get_jwt_identity())
 
+    # Chave de idempotência (ver app/idempotencia.py): o mesmo envio repetido
+    # devolve a resposta da primeira vez em vez de criar um simulado duplicado.
+    chave, erro = chave_do_pedido()
+    if erro:
+        return jsonify({"erro": erro}), 400
+    if chave:
+        repetido = resposta_guardada(estudante_logado_id, chave)
+        if repetido:
+            return repetido
+
     campos, erro = validar_simulado(dados)
     if erro:
         return jsonify({"erro": erro}), 400
@@ -35,14 +47,26 @@ def salvar_simulado():
             respostas_marcadas=campos["respostas_marcadas"],
         )
         db.session.add(dados_simulado) # coloca na fila de salvamentos do db
+        db.session.flush() # gera o id antes do commit, para a resposta guardada
+        corpo = {"mensagem": "Simulado salvo com sucesso!",
+                 "resultado_id": dados_simulado.id,
+                 "score": dados_simulado.questoes_corretas,
+                 "total_questions": dados_simulado.questoes_totais,
+                 "answers": dados_simulado.respostas_marcadas,
+                 }
+        if chave:
+            registrar_envio(estudante_logado_id, chave, "simulados/salvar", corpo, 201)
         db.session.commit()
-        return jsonify({"mensagem": "Simulado salvo com sucesso!",
-                        "resultado_id": dados_simulado.id,
-                        "score": dados_simulado.questoes_corretas,
-                        "total_questions": dados_simulado.questoes_totais,
-                        "answers": dados_simulado.respostas_marcadas,
-                        }), 201
+        return jsonify(corpo), 201
 
+    except IntegrityError:
+        # Outro envio com a mesma chave salvou primeiro (chegaram juntos).
+        db.session.rollback()
+        repetido = chave and resposta_guardada(estudante_logado_id, chave)
+        if repetido:
+            return repetido
+        current_app.logger.exception("Falha ao salvar o simulado.")
+        return jsonify({"erro": "Falha ao salvar o simulado."}), 500
     except Exception:
         db.session.rollback() # Desfaz tudo que estava na fila, caso dê algo errado
         current_app.logger.exception("Falha ao salvar o simulado.")
