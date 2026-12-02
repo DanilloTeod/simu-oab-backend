@@ -125,7 +125,7 @@
    "materia": "administrativo"
   },
   "32": {
-   "correta": "c",
+   "correta": "d",
    "materia": "administrativo"
   },
   "33": {
@@ -185,7 +185,7 @@
    "materia": "consumidor"
   },
   "47": {
-   "correta": "d",
+   "correta": "a",
    "materia": "empresarial"
   },
   "48": {
@@ -193,7 +193,7 @@
    "materia": "empresarial"
   },
   "49": {
-   "correta": "a",
+   "correta": "d",
    "materia": "empresarial"
   },
   "50": {
@@ -269,7 +269,7 @@
    "materia": "processualpenal"
   },
   "68": {
-   "correta": "d",
+   "correta": "c",
    "materia": "processualpenal"
   },
   "69": {
@@ -507,7 +507,7 @@
    "materia": "consumidor"
   },
   "47": {
-   "correta": "a",
+   "correta": "b",
    "materia": "empresarial"
   },
   "48": {
@@ -645,15 +645,15 @@
  },
  "41": {
   "1": {
-   "correta": "c",
-   "materia": "etica"
-  },
-  "2": {
    "correta": "b",
    "materia": "etica"
   },
+  "2": {
+   "correta": "a",
+   "materia": "etica"
+  },
   "3": {
-   "correta": "d",
+   "correta": "b",
    "materia": "etica"
   },
   "4": {
@@ -733,7 +733,7 @@
    "materia": "internacional"
   },
   "23": {
-   "correta": "c",
+   "correta": "a",
    "materia": "financeiro"
   },
   "24": {
@@ -777,7 +777,7 @@
    "materia": "administrativo"
   },
   "34": {
-   "correta": "b",
+   "correta": "c",
    "materia": "administrativo"
   },
   "35": {
@@ -789,7 +789,7 @@
    "materia": "ambiental"
   },
   "37": {
-   "correta": "c",
+   "correta": "d",
    "materia": "civil"
   },
   "38": {
@@ -849,7 +849,7 @@
    "materia": "processualcivil"
   },
   "52": {
-   "correta": "c",
+   "correta": "d",
    "materia": "processualcivil"
   },
   "53": {
@@ -869,7 +869,7 @@
    "materia": "processualcivil"
   },
   "57": {
-   "correta": "c",
+   "correta": "d",
    "materia": "penal"
   },
   "58": {
@@ -937,11 +937,11 @@
    "materia": "trabalho"
   },
   "74": {
-   "correta": "b",
+   "correta": "c",
    "materia": "trabalho"
   },
   "75": {
-   "correta": "a",
+   "correta": "b",
    "materia": "trabalho"
   },
   "76": {
@@ -1007,7 +1007,7 @@
    "materia": "filosofiadodireito"
   },
   "11": {
-   "correta": "d",
+   "correta": "b",
    "materia": "constitucional"
   },
   "12": {
@@ -1059,11 +1059,11 @@
    "materia": "financeiro"
   },
   "24": {
-   "correta": "d",
+   "correta": "b",
    "materia": "financeiro"
   },
   "25": {
-   "correta": "c",
+   "correta": "d",
    "materia": "tributario"
   },
   "26": {
@@ -1095,7 +1095,7 @@
    "materia": "administrativo"
   },
   "33": {
-   "correta": "b",
+   "correta": "a",
    "materia": "administrativo"
   },
   "34": {
@@ -1123,7 +1123,7 @@
    "materia": "civil"
   },
   "40": {
-   "correta": "c",
+   "correta": "b",
    "materia": "civil"
   },
   "41": {
@@ -1207,7 +1207,7 @@
    "materia": "penal"
   },
   "61": {
-   "correta": "c",
+   "correta": "a",
    "materia": "penal"
   },
   "62": {
@@ -1267,11 +1267,11 @@
    "materia": "trabalho"
   },
   "76": {
-   "correta": "d",
+   "correta": "a",
    "materia": "processualdotrabalho"
   },
   "77": {
-   "correta": "a",
+   "correta": "d",
    "materia": "processualdotrabalho"
   },
   "78": {
@@ -1289,7 +1289,7 @@
  },
  "43": {
   "1": {
-   "correta": "c",
+   "correta": null,
    "materia": "etica"
   },
   "2": {
@@ -1361,7 +1361,7 @@
    "materia": "direitoshumanos"
   },
   "19": {
-   "correta": "a",
+   "correta": "d",
    "materia": "eleitoral"
   },
   "20": {
@@ -1393,7 +1393,7 @@
    "materia": "tributario"
   },
   "27": {
-   "correta": "d",
+   "correta": "a",
    "materia": "tributario"
   },
   "28": {
@@ -1405,7 +1405,7 @@
    "materia": "tributario"
   },
   "30": {
-   "correta": "a",
+   "correta": "d",
    "materia": "administrativo"
   },
   "31": {
@@ -1429,7 +1429,7 @@
    "materia": "ambiental"
   },
   "36": {
-   "correta": "c",
+   "correta": "b",
    "materia": "ambiental"
   },
   "37": {
@@ -1457,7 +1457,7 @@
    "materia": "civil"
   },
   "43": {
-   "correta": "a",
+   "correta": "b",
    "materia": "estatutodacriancaedoadolescente"
   },
   "44": {
@@ -1477,7 +1477,7 @@
    "materia": "empresarial"
   },
   "48": {
-   "correta": "c",
+   "correta": "b",
    "materia": "empresarial"
   },
   "49": {
@@ -1517,7 +1517,7 @@
    "materia": "penal"
   },
   "58": {
-   "correta": "b",
+   "correta": "d",
    "materia": "penal"
   },
   "59": {
@@ -1545,7 +1545,7 @@
    "materia": "processualpenal"
   },
   "65": {
-   "correta": "d",
+   "correta": "a",
    "materia": "processualpenal"
   },
   "66": {
@@ -1561,7 +1561,7 @@
    "materia": "processualpenal"
   },
   "69": {
-   "correta": "c",
+   "correta": "b",
    "materia": "previdenciario"
   },
   "70": {
@@ -1581,7 +1581,7 @@
    "materia": "trabalho"
   },
   "74": {
-   "correta": "c",
+   "correta": null,
    "materia": "trabalho"
   },
   "75": {
@@ -1597,7 +1597,7 @@
    "materia": "processualdotrabalho"
   },
   "78": {
-   "correta": "c",
+   "correta": "a",
    "materia": "processualdotrabalho"
   },
   "79": {
@@ -1605,7 +1605,7 @@
    "materia": "processualdotrabalho"
   },
   "80": {
-   "correta": "b",
+   "correta": "a",
    "materia": "processualdotrabalho"
   }
  },
@@ -2049,11 +2049,11 @@
    "materia": "tributario"
   },
   "30": {
-   "correta": "d",
+   "correta": "b",
    "materia": "administrativo"
   },
   "31": {
-   "correta": "b",
+   "correta": "d",
    "materia": "administrativo"
   },
   "32": {
