@@ -78,7 +78,7 @@ def test_tipos_de_chave_validos(tipo, chave, esperado):
     {"valores": [10000]},
     {"valores": ["NaN"]},
     {"valores": [True]},
-    {"valores": [1, 2, 3, 4, 5]},
+    {"valores": [1, 2, 3, 4, 5, 6, 7, 8, 9]},
     {"locais": ["popup"]},
     {"locais": []},
     {"tipo_chave": "email", "chave": "a" * 60 + "@example.com", "descricao_pix": "Apoio"},
@@ -156,3 +156,8 @@ def test_mudar_a_chave_avisa_o_suporte_por_email(client, app, monkeypatch):
 def test_falha_no_aviso_nao_impede_salvar(client, app, monkeypatch):
     smtp_mock(monkeypatch, error=OSError("smtp fora"))
     assert client.put("/api/admin/apoio", json=CONFIG, headers=_admin(app)).status_code == 200
+
+
+def test_aceita_ate_oito_valores():
+    config = validar_config({**CONFIG, "valores": [2, 5, 10, 15, 20, 30, 50, 100]})
+    assert len(config["valores"]) == 8
