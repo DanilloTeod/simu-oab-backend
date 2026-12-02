@@ -1457,6 +1457,7 @@ def test_administrador_recebe_todos_os_temas_extras(client):
 
     assert resposta.get_json()["extra_themes"] == [
         "mist", "mist-dark", "forest", "forest-dark", "plum", "personal",
+        "card-purple-black", "card-white-gray",
     ]
 
 
@@ -1739,3 +1740,18 @@ def test_cadastro_envia_codigo_por_smtp_sem_brevo(client, monkeypatch):
     assert client.post("/api/cadastro/confirmar", json={
         "email": "ana@example.com", "codigo": codigo,
     }).status_code == 201
+
+
+def test_admin_libera_cores_exclusivas_do_cartao(client, app):
+    estudante_id = app.config["TEST_STUDENT_ID"]
+    admin = {"Authorization": f"Bearer {token_para(app, app.config['TEST_ADMIN_ID'])}"}
+
+    resposta = client.put(
+        f"/api/admin/users/{estudante_id}/themes",
+        headers=admin,
+        json={"themes": ["card-white-gray", "plum"]},
+    )
+
+    assert resposta.status_code == 200
+    assert resposta.get_json()["extra_themes"] == ["plum", "card-white-gray"]
+    assert _login_aluna(client).get_json()["extra_themes"] == ["plum", "card-white-gray"]
