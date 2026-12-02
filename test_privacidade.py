@@ -76,6 +76,8 @@ def test_excluir_conta_apaga_dados_e_derruba_sessao(client, app):
         assert conta.is_deleted
         assert conta.nome == f"userdeleted{aluna}"
         assert "aluna" not in conta.email
+        assert conta.nome_original is None
+        assert conta.email_original is None
         assert ResultadoSimulado.query.filter_by(estudante_id=aluna).count() == 0
         assert RespostaRevisao.query.filter_by(estudante_id=aluna).count() == 0
         assert Presenca.query.filter_by(estudante_id=aluna).count() == 0

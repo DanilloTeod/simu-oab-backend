@@ -65,14 +65,25 @@ def apagar_historico(estudante_id):
     return simulados, revisoes
 
 
-def excluir_conta(estudante, apagar_simulados):
+def excluir_conta(estudante, apagar_simulados, guardar_identificacao=False):
     """Tira nome, email e acesso da conta. Não faz commit.
 
     A linha do estudante continua (marcada como excluída) para que o id
     nunca seja reaproveitado por outra conta e os tokens antigos sigam
     recusados. Sem apagar_simulados, os simulados ficam ligados ao apelido
-    userdeleted<id>, sem nada que identifique a pessoa.
+    userdeleted<id>.
+
+    Com guardar_identificacao, o nome e o email antigos ficam guardados à
+    parte (só o painel admin mostra). Usado apenas quando o administrador
+    exclui mantendo os simulados; quando o próprio aluno se exclui, nada
+    que o identifique é guardado.
     """
+    if guardar_identificacao:
+        estudante.nome_original = estudante.nome
+        estudante.email_original = estudante.email
+    else:
+        estudante.nome_original = None
+        estudante.email_original = None
     db.session.query(Presenca).filter_by(
         estudante_id=estudante.id
     ).update({"estudante_id": None}, synchronize_session=False)
@@ -247,11 +258,14 @@ def dashboard_admin():
             for estudante in estudantes
             if estudante.id in presencas_por_estudante
         ],
-        # Todas as contas excluídas (já anonimizadas), com os simulados mantidos.
+        # Todas as contas excluídas, com os simulados mantidos. O nome e o
+        # email antigos só existem nas excluídas pelo admin com "manter".
         "deleted_students": [
             {
                 "id": estudante.id,
                 "name": estudante.nome,
+                "original_name": estudante.nome_original,
+                "original_email": estudante.email_original,
                 "simulations": simulados_por_estudante.get(estudante.id, []),
             }
             for estudante in (
@@ -402,7 +416,11 @@ def excluir_usuario_admin(estudante_id):
     if motivo:
         return jsonify({"erro": motivo}), 409
 
-    excluir_conta(estudante, apagar_simulados=destino == "apagar")
+    excluir_conta(
+        estudante,
+        apagar_simulados=destino == "apagar",
+        guardar_identificacao=destino == "manter",
+    )
     db.session.commit()
 
     if destino == "apagar":

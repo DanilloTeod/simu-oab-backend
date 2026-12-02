@@ -326,12 +326,12 @@ Todas as rotas abaixo exigem `Authorization: Bearer <jwt>` de um administrador. 
 | `POST /api/admin/users` | Cria uma conta com `nome`, `email`, `senha` (mínimo oito caracteres) e `is_admin` opcional. |
 | `PATCH /api/admin/users/<id>` | Atualiza nome, email e/ou senha da conta. |
 | `PATCH /api/admin/users/<id>/role` | Recebe `{"is_admin": true}` ou `false` para alterar a permissão. |
-| `DELETE /api/admin/users/<id>` | Remove nome, email e senha da conta, revoga os tokens e desassocia presenças; mantém os simulados anonimizados. |
+| `DELETE /api/admin/users/<id>` | `?simulados=manter` (padrão) ou `apagar`. Troca o nome por `userdeleted<id>`, tira email e senha, revoga os tokens e desassocia presenças. Com `manter`, os simulados continuam e o nome e o email antigos ficam guardados em `nome_original`/`email_original`, visíveis só em `deleted_students` do painel (`original_name`, `original_email`). Com `apagar`, nada que identifique a pessoa é guardado. |
 | `GET /api/admin/apoio` | Configuração completa do apoio via Pix, como o público vê (`publico`) e uma prévia mesmo desligado (`previa`). |
 | `PUT /api/admin/apoio` | Salva a configuração: `ativo`, `tipo_chave` (`cpf`, `cnpj`, `email`, `telefone`, `aleatoria`), `chave` (validada e normalizada; CPF/CNPJ com dígito verificador), `nome_recebedor` (até 25), `cidade` (até 15), `descricao_pix`, `valores` (até 4, de R$ 1 a R$ 9.999,99), `titulo`, `mensagem`, `texto_botao` e `locais` (`inicio`, `rodape`, `menu`). Mudar chave, nome, cidade ou ligar/desligar manda um email de aviso ao suporte. |
 | `DELETE /api/admin/users/<id>/history` | Apaga de vez todos os simulados e respostas do "revisar erros" da conta (estatísticas e erros pendentes somem junto); a conta continua ativa. Devolve `simulados_apagados` e `revisoes_apagadas`. |
 
-O sistema impede excluir a própria conta ou remover/excluir o último administrador. Ao excluir uma conta, o registro interno é mantido como marcador sem dados pessoais para preservar a relação técnica com simulados existentes; ele não pode mais entrar e não aparece na lista de contas.
+O sistema impede excluir a própria conta ou remover/excluir o último administrador. Ao excluir uma conta, o registro interno é mantido como marcador para preservar a relação técnica com simulados existentes; ele não pode mais entrar e não aparece na lista de contas. Só quando o admin exclui mantendo os simulados o nome e o email antigos ficam guardados para o painel; quando o próprio aluno exclui a conta (`DELETE /api/perfil`), nada que o identifique é guardado.
 
 ## Integração com o frontend
 
