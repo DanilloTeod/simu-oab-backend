@@ -299,7 +299,7 @@ def test_solicitacao_redefinicao_nao_revela_se_email_existe(
     assert servidor.send_message.call_count == 1
     mensagem = servidor.send_message.call_args.args[0]
     assert mensagem["To"] == "aluna@example.com"
-    url = re.search(r"http://\S+", mensagem.get_content()).group(0)
+    url = re.search(r"http://\S+", mensagem.get_body(("plain",)).get_content()).group(0)
     parsed_url = urlparse(url)
     assert f"{parsed_url.scheme}://{parsed_url.netloc}{parsed_url.path}" == (
         "http://localhost:5173/"
@@ -1529,10 +1529,13 @@ def test_liberar_temas_valida_entrada_e_permissao(client, app):
 def emails_enviados(monkeypatch):
     enviados = []
 
-    def falso_enviar(destinatario, assunto, texto, html=None):
-        enviados.append({"to": destinatario, "subject": assunto, "text": texto})
+    def falso_enviar(destinatario, email, reply_to=None):
+        enviados.append({
+            "to": destinatario, "subject": email.assunto, "text": email.texto,
+            "html": email.html,
+        })
 
-    monkeypatch.setattr(auth, "enviar_email", falso_enviar)
+    monkeypatch.setattr(auth, "enviar", falso_enviar)
     return enviados
 
 
@@ -1673,7 +1676,7 @@ def test_falha_no_envio_do_codigo_avisa_o_aluno(client, monkeypatch, caplog):
     def falha(*args, **kwargs):
         raise OSError("fora do ar")
 
-    monkeypatch.setattr(auth, "enviar_email", falha)
+    monkeypatch.setattr(auth, "enviar", falha)
     resposta = client.post("/api/cadastro", json=CADASTRO_BASE)
     assert resposta.status_code == 503
     assert "Não foi possível enviar o código" in resposta.get_json()["erro"]

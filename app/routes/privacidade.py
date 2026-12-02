@@ -2,9 +2,9 @@
 
 - GET /api/perfil/dados: baixa uma cópia de tudo o que o servidor guarda
   sobre a conta (acesso e portabilidade).
-- DELETE /api/perfil: exclui a conta e apaga simulados e respostas
-  (eliminação). Pede a senha atual; quem só entra com o Google confirma
-  digitando o próprio email.
+- DELETE /api/perfil: exclui a conta e apaga simulados, respostas e avisos
+  de apoio via Pix (eliminação). Pede a senha atual; quem só entra com o
+  Google confirma digitando o próprio email.
 """
 from datetime import datetime, timezone
 import hmac
@@ -14,7 +14,7 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from app.date_utils import isoformat_utc
 from app.extensions import db, limiter
-from app.models import Estudante, RespostaRevisao, ResultadoSimulado
+from app.models import Apoiador, Estudante, RespostaRevisao, ResultadoSimulado
 from app.routes.admin import conta_protegida, excluir_conta
 
 
@@ -47,6 +47,15 @@ def exportar_dados():
     revisoes = (
         RespostaRevisao.query.filter_by(estudante_id=estudante.id)
         .order_by(RespostaRevisao.data_envio.asc(), RespostaRevisao.id.asc())
+        .all()
+    )
+
+    apoios = (
+        Apoiador.query.filter(
+            (Apoiador.estudante_id == estudante.id)
+            | (Apoiador.email == estudante.email.lower())
+        )
+        .order_by(Apoiador.criado_em.asc())
         .all()
     )
 
@@ -83,6 +92,17 @@ def exportar_dados():
                 "acertou": revisao.acertou,
             }
             for revisao in revisoes
+        ],
+        "apoios_via_pix_informados": [
+            {
+                "nome": apoio.nome,
+                "email": apoio.email,
+                "valor_informado": apoio.valor,
+                "mensagem": apoio.mensagem,
+                "informado_em": isoformat_utc(apoio.criado_em),
+                "agradecimento_enviado_em": isoformat_utc(apoio.agradecido_em),
+            }
+            for apoio in apoios
         ],
     })
     resposta.headers["Cache-Control"] = "no-store"

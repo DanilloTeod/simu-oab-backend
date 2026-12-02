@@ -146,7 +146,7 @@ def test_mudar_a_chave_avisa_o_suporte_por_email(client, app, monkeypatch):
     assert servidor.send_message.call_count == 1
     email = servidor.send_message.call_args.args[0]
     assert email["Subject"] == "[Simu OAB] Chave Pix alterada"
-    assert "123e4567-e12b-12d1-a456-426655440000" in email.get_content()
+    assert "123e4567-e12b-12d1-a456-426655440000" in email.get_body(("plain",)).get_content()
 
     # Mudar só o texto não manda aviso.
     client.put("/api/admin/apoio", json={**CONFIG, "titulo": "Ajude"}, headers=_admin(app))

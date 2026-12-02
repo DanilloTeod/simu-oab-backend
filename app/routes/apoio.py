@@ -6,7 +6,8 @@ from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
 
 from app.date_utils import isoformat_utc
-from app.email import email_configurado, enviar_email
+from app import emails
+from app.email import email_configurado, enviar
 from app.extensions import db, limiter
 from app.models import Configuracao
 from app.pix import PADRAO, ErroConfig, gerar_payload, validar_config
@@ -32,19 +33,20 @@ def avisar_mudanca_de_chave(antes, depois, admin):
     destinatario = _destinatario_suporte()
     if not destinatario or not email_configurado():
         return
+    mudancas = [(campo, antes.get(campo), depois.get(campo)) for campo in CAMPOS_SENSIVEIS]
     linhas = [
         f"A configuração do botão de apoio (Pix) foi alterada por {admin.nome} "
         f"(conta {admin.id}, {admin.email}).",
         "",
     ] + [
-        f"{campo}: {antes.get(campo)!r} -> {depois.get(campo)!r}"
-        for campo in CAMPOS_SENSIVEIS
+        f"{campo}: {valor_antes!r} -> {valor_depois!r}"
+        for campo, valor_antes, valor_depois in mudancas
     ] + [
         "",
         "Se não foi você, entre no painel admin, desligue o botão e troque a senha.",
     ]
     try:
-        enviar_email(destinatario, "[Simu OAB] Chave Pix alterada", "\n".join(linhas) + "\n")
+        enviar(destinatario, emails.chave_pix_alterada(admin, mudancas, "\n".join(linhas)))
     except (OSError, RuntimeError):
         logger.exception("Falha ao avisar a mudança da chave Pix.")
 
