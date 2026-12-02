@@ -14,6 +14,7 @@ Se estiver tudo certo, rode de novo gravando:
 
     python scripts/recorrigir_simulados.py --aplicar
 """
+import os
 import sys
 from pathlib import Path
 
@@ -100,11 +101,43 @@ def recorrigir(aplicar=False):
     return resumo
 
 
+PASTA_BACKEND = Path(__file__).resolve().parent.parent
+BANCO_PADRAO = PASTA_BACKEND / "instance" / "banco_dados.db"
+
+
+def _endereco_do_banco():
+    """Usa DATABASE_URL se existir; senão, o banco padrão em instance/.
+
+    O script não usa create_app() porque ele exige JWT_SECRET_KEY e as outras
+    variáveis que, no PythonAnywhere, só existem no arquivo WSGI. Para
+    recorrigir, basta o banco.
+    """
+    from dotenv import load_dotenv
+
+    load_dotenv(PASTA_BACKEND / ".env")
+    endereco = os.getenv("DATABASE_URL") or f"sqlite:///{BANCO_PADRAO}"
+    if endereco.startswith("sqlite:///"):
+        arquivo = Path(endereco[len("sqlite:///"):])
+        if not arquivo.is_file():
+            sys.exit(
+                f"Banco não encontrado em {arquivo}. Rode com\n"
+                "  DATABASE_URL=sqlite:////caminho/do/banco.db python scripts/recorrigir_simulados.py\n"
+                "usando o mesmo DATABASE_URL do arquivo WSGI."
+            )
+    return endereco
+
+
 def main():
-    from app import create_app
+    from flask import Flask
 
     aplicar = "--aplicar" in sys.argv[1:]
-    with create_app().app_context():
+    app = Flask("recorrigir_simulados")
+    app.config["SQLALCHEMY_DATABASE_URI"] = _endereco_do_banco()
+    app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    db.init_app(app)
+    with app.app_context():
+        print(f"Banco: {app.config['SQLALCHEMY_DATABASE_URI']}")
+        print(f"Simulados salvos no banco: {ResultadoSimulado.query.count()}")
         resumo = recorrigir(aplicar=aplicar)
     for linha in resumo["mudancas"]:
         print(linha)
