@@ -68,6 +68,7 @@ def exportar_dados():
             "administrador": estudante.is_admin,
             "login_google_vinculado": bool(estudante.google_sub),
             "temas_extras": estudante.temas_extras or [],
+            "receber_avisos_por_email": estudante.aceita_avisos,
             "ultima_atividade": isoformat_utc(estudante.last_activity_at),
             "senha": "Guardada apenas como hash; nem o site consegue lê-la.",
         },

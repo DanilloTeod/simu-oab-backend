@@ -171,7 +171,8 @@ def assinatura(nome, cargo="Simu OAB"):
 
 # ---------- moldura ----------
 
-def montar(assunto, conteudo_html, texto, *, resumo="", motivo="", destaque=None):
+def montar(assunto, conteudo_html, texto, *, resumo="", motivo="", destaque=None,
+           descadastro=None):
     """Monta o email completo.
 
     conteudo_html: peças acima (paragrafo, botao...) já em HTML.
@@ -179,6 +180,7 @@ def montar(assunto, conteudo_html, texto, *, resumo="", motivo="", destaque=None
     resumo: frase curta que o Gmail mostra ao lado do assunto na lista.
     motivo: por que a pessoa recebeu o email (aparece no rodapé).
     destaque: Imagem grande no topo do cartão (ex.: AGRADECIMENTO).
+    descadastro: link para parar de receber avisos (rodapé dos avisos).
     """
     site = url_do_site()
     imagens = [LOGO] + ([destaque] if destaque else [])
@@ -209,6 +211,12 @@ def montar(assunto, conteudo_html, texto, *, resumo="", motivo="", destaque=None
     rodape = []
     if motivo:
         rodape.append(escape(motivo))
+    if descadastro:
+        rodape.append(
+            "Não quer mais receber avisos? "
+            f'<a href="{escape(descadastro, quote=True)}" target="_blank" '
+            f'style="color:{TEXTO_SUAVE};">Parar de receber</a>'
+        )
     rodape.append("Simu OAB · simulados gratuitos do Exame de Ordem")
     if site:
         link_site = escape(site, quote=True)
@@ -257,7 +265,12 @@ def montar(assunto, conteudo_html, texto, *, resumo="", motivo="", destaque=None
 </html>
 """
 
-    texto = texto.rstrip() + "\n\n--\nSimu OAB · simulados gratuitos do Exame de Ordem"
+    texto = texto.rstrip() + "\n\n--\n"
+    if motivo:
+        texto += f"{motivo}\n"
+    if descadastro:
+        texto += f"Não quer mais receber avisos? {descadastro}\n"
+    texto += "Simu OAB · simulados gratuitos do Exame de Ordem"
     if site:
         texto += f"\n{site}"
     return EmailPronto(assunto=assunto, texto=texto + "\n", html=html, imagens=imagens)

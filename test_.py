@@ -424,6 +424,7 @@ def test_estudante_atualiza_perfil_com_senha_atual_e_revoga_token(
         "nome": "Aluna Atualizada",
         "email": "aluna.nova@example.com",
         "is_admin": False,
+        "aceita_avisos": True,
     }
     assert client.get(
         "/api/perfil",

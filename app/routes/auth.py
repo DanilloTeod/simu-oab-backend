@@ -410,6 +410,7 @@ def perfil():
         "is_admin": estudante.is_admin,
         "can_use_personal_theme": estudante_pode_usar_tema_pessoal(estudante),
         "extra_themes": temas_extras_do_estudante(estudante),
+        "aceita_avisos": estudante.aceita_avisos,
     }), 200
 
 
@@ -508,12 +509,12 @@ def redefinir_senha():
 @jwt_required()
 def editar_perfil():
     dados = request.get_json(silent=True)
-    campos_permitidos = {"nome", "email", "senha_atual", "nova_senha"}
+    campos_permitidos = {"nome", "email", "senha_atual", "nova_senha", "aceita_avisos"}
     if not isinstance(dados, dict) or not dados:
         return jsonify({"erro": "Informe os dados do perfil em formato JSON."}), 400
     if not set(dados).issubset(campos_permitidos):
         return jsonify({"erro": "A solicitação contém campos não permitidos."}), 400
-    if not ({"nome", "email", "nova_senha"} & set(dados)):
+    if not ({"nome", "email", "nova_senha", "aceita_avisos"} & set(dados)):
         return jsonify({"erro": "Informe ao menos um dado para atualizar."}), 400
     # Trocar só o nome não mexe no acesso à conta, então não pede senha
     # (e também funciona para quem entrou com o Google e não tem senha).
@@ -533,6 +534,11 @@ def editar_perfil():
         dados["senha_atual"]
     ):
         return jsonify({"erro": "Senha atual incorreta."}), 401
+
+    if "aceita_avisos" in dados:
+        if not isinstance(dados["aceita_avisos"], bool):
+            return jsonify({"erro": "Preferência de avisos inválida."}), 400
+        estudante.aceita_avisos = dados["aceita_avisos"]
 
     if "nome" in dados:
         nome = dados["nome"]
@@ -582,6 +588,7 @@ def editar_perfil():
             "nome": estudante.nome,
             "email": estudante.email,
             "is_admin": estudante.is_admin,
+            "aceita_avisos": estudante.aceita_avisos,
         },
         "token": create_access_token(
             identity=str(estudante.id),
