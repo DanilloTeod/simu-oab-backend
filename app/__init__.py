@@ -263,6 +263,14 @@ def _migrar_colunas_de_contas():
             conexao.execute(text(
                 "ALTER TABLE estudante ADD COLUMN google_sub VARCHAR(255)"
             ))
+        if "nome_original" not in colunas:
+            conexao.execute(text(
+                "ALTER TABLE estudante ADD COLUMN nome_original VARCHAR(120)"
+            ))
+        if "email_original" not in colunas:
+            conexao.execute(text(
+                "ALTER TABLE estudante ADD COLUMN email_original VARCHAR(150)"
+            ))
         conexao.execute(text(
             "CREATE UNIQUE INDEX IF NOT EXISTS ix_estudante_google_sub "
             "ON estudante (google_sub)"

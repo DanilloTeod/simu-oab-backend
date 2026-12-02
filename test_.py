@@ -728,6 +728,13 @@ def test_exclusao_anonimiza_conta_preserva_simulados_e_revoga_token(
     ]
     assert len(excluidas[0]["simulations"]) == 1
     assert "email" not in excluidas[0]
+    assert excluidas[0]["original_name"] == "Aluna"
+    assert excluidas[0]["original_email"] == "aluna@example.com"
+
+    with app.app_context():
+        estudante = db.session.get(Estudante, estudante_id)
+        assert estudante.nome_original == "Aluna"
+        assert estudante.email_original == "aluna@example.com"
 
 
 def test_exclusao_com_simulados_apaga_simulados_e_revisoes(client, app):
@@ -769,6 +776,8 @@ def test_exclusao_com_simulados_apaga_simulados_e_revisoes(client, app):
     assert painel["deleted_students"] == [{
         "id": estudante_id,
         "name": f"userdeleted{estudante_id}",
+        "original_name": None,
+        "original_email": None,
         "simulations": [],
     }]
 

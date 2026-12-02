@@ -25,6 +25,11 @@ class Estudante(db.Model): # tabela estudante
     # Identificador fixo da conta Google ("sub" do ID token). Fica vazio
     # para quem nunca entrou pelo Google.
     google_sub = db.Column(db.String(255), unique=True, nullable=True)
+    # Nome e email que a conta tinha antes de ser excluída pelo admin com
+    # os simulados mantidos. Vazios nas contas ativas e nas que o próprio
+    # aluno excluiu.
+    nome_original = db.Column(db.String(120), nullable=True)
+    email_original = db.Column(db.String(150), nullable=True)
 
     # salvando a senha hash
     senha_hash = db.Column(db.String(255), nullable=False)
