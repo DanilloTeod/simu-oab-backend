@@ -281,6 +281,10 @@ Rota protegida. Recebe `{"answers": [...]}` com até 80 respostas, cada uma com 
 
 Rota pública (o JWT é opcional). Recebe `tipo` (`"questao"` para erro na questão ou `"suporte"`), `mensagem` (5 a 2000 caracteres), `pagina` e, para visitantes, `email_contato` opcional. Com `tipo: "questao"`, envia também `questao` com `edicao` e `numero` (conferidos no gabarito) e, opcionalmente, `posicao`, `total`, `modo`, `enunciado`, `alternativas` e `alternativa_marcada`. A API manda um email para `SUPPORT_EMAIL` (ou o endereço de `MAIL_FROM`) com a mensagem, os dados da conta lidos do banco (id, nome, email...), ou "visitante", a data/hora do servidor, navegador e IP. O `Reply-To` é o email do aluno, então dá para responder direto. Token vencido ou inválido não bloqueia: a mensagem segue como visitante. Limites: 5 envios a cada 10 minutos e 20 por dia por IP, e 200 por dia no site todo. Falha no envio responde `503`.
 
+### `GET /api/apoio`
+
+Rota pública do botão "Apoie o projeto" (Pix). Desligado (o padrão), responde só `{"ativo": false}`. Ligado, devolve título, mensagem, texto do botão, lugares onde ele aparece, a chave, nome e cidade de quem recebe e `opcoes`: o Pix "copia e cola" (BR Code, montado em `app/pix.py`) para "qualquer valor" e para cada valor sugerido. O front só desenha o QR code a partir desse texto. Cache de 60 segundos; não registra nada sobre quem abriu.
+
 ### `GET /api/simulados/historico`
 
 Aceita `page` (padrão `1`) e `per_page` (padrão `20`, máximo `100`). O corpo da
@@ -323,6 +327,8 @@ Todas as rotas abaixo exigem `Authorization: Bearer <jwt>` de um administrador. 
 | `PATCH /api/admin/users/<id>` | Atualiza nome, email e/ou senha da conta. |
 | `PATCH /api/admin/users/<id>/role` | Recebe `{"is_admin": true}` ou `false` para alterar a permissão. |
 | `DELETE /api/admin/users/<id>` | `?simulados=manter` (padrão) ou `apagar`. Troca o nome por `userdeleted<id>`, tira email e senha, revoga os tokens e desassocia presenças. Com `manter`, os simulados continuam e o nome e o email antigos ficam guardados em `nome_original`/`email_original`, visíveis só em `deleted_students` do painel (`original_name`, `original_email`). Com `apagar`, nada que identifique a pessoa é guardado. |
+| `GET /api/admin/apoio` | Configuração completa do apoio via Pix, como o público vê (`publico`) e uma prévia mesmo desligado (`previa`). |
+| `PUT /api/admin/apoio` | Salva a configuração: `ativo`, `tipo_chave` (`cpf`, `cnpj`, `email`, `telefone`, `aleatoria`), `chave` (validada e normalizada; CPF/CNPJ com dígito verificador), `nome_recebedor` (até 25), `cidade` (até 15), `descricao_pix`, `valores` (até 4, de R$ 1 a R$ 9.999,99), `titulo`, `mensagem`, `texto_botao` e `locais` (`inicio`, `rodape`, `menu`). Mudar chave, nome, cidade ou ligar/desligar manda um email de aviso ao suporte. |
 | `DELETE /api/admin/users/<id>/history` | Apaga de vez todos os simulados e respostas do "revisar erros" da conta (estatísticas e erros pendentes somem junto); a conta continua ativa. Devolve `simulados_apagados` e `revisoes_apagadas`. |
 
 O sistema impede excluir a própria conta ou remover/excluir o último administrador. Ao excluir uma conta, o registro interno é mantido como marcador para preservar a relação técnica com simulados existentes; ele não pode mais entrar e não aparece na lista de contas. Só quando o admin exclui mantendo os simulados o nome e o email antigos ficam guardados para o painel; quando o próprio aluno exclui a conta (`DELETE /api/perfil`), nada que o identifique é guardado.
