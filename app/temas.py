@@ -2,7 +2,8 @@
 
 Os temas básicos (papel, papel escuro, oceano, oceano noturno, pôr do sol e
 pôr do sol noturno) ficam disponíveis para todos e não passam pelo servidor.
-Os temas abaixo só aparecem para quem recebeu a liberação no painel admin.
+Os temas abaixo (e as cores exclusivas do cartão de resultado) só aparecem
+para quem recebeu a liberação no painel admin.
 Administradores veem todos.
 """
 
@@ -15,6 +16,9 @@ TEMAS_EXTRAS = (
     "forest-dark",
     "plum",
     "personal",
+    # Cores exclusivas do cartão de resultado compartilhável.
+    "card-purple-black",
+    "card-white-gray",
 )
 
 
