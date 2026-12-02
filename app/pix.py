@@ -11,7 +11,7 @@ import uuid
 from decimal import Decimal, InvalidOperation
 
 TIPOS_CHAVE = ("cpf", "cnpj", "email", "telefone", "aleatoria")
-LOCAIS = ("inicio", "rodape", "menu")
+LOCAIS = ("topo", "inicio", "rodape", "menu")
 MAX_VALORES = 8
 VALOR_MAXIMO = Decimal("9999.99")
 
