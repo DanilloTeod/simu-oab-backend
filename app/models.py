@@ -30,6 +30,12 @@ class Estudante(db.Model): # tabela estudante
     # aluno excluiu.
     nome_original = db.Column(db.String(120), nullable=True)
     email_original = db.Column(db.String(150), nullable=True)
+    # Aceita receber os avisos que o suporte manda para todos os alunos
+    # (Admin → Emails → Escrever email). Emails da conta (código, senha)
+    # continuam chegando de qualquer jeito.
+    aceita_avisos = db.Column(
+        db.Boolean, nullable=False, default=True, server_default=text("1"),
+    )
 
     # salvando a senha hash
     senha_hash = db.Column(db.String(255), nullable=False)
@@ -174,3 +180,55 @@ class EnvioProcessado(db.Model):
     status = db.Column(db.Integer, nullable=False)
     resposta = db.Column(db.JSON, nullable=False)
     criado_em = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), nullable=False, index=True)
+
+
+class Comunicado(db.Model):
+    """Email escrito pelo suporte no painel admin para um ou mais alunos.
+
+    Cada aluno recebe o seu email separado (ninguém vê o endereço de outro).
+    Os envios saem em lotes (ComunicadoEnvio), puxados pelo painel, para
+    respeitar o limite diário do Gmail.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    assunto = db.Column(db.String(150), nullable=False)
+    titulo = db.Column(db.String(120), nullable=True)
+    corpo = db.Column(db.Text, nullable=False)
+    botao_texto = db.Column(db.String(40), nullable=True)
+    botao_url = db.Column(db.String(500), nullable=True)
+    # "todos" (respeita quem não quer avisos) ou "selecionados".
+    publico = db.Column(db.String(20), nullable=False)
+    # pendente, concluido ou cancelado
+    status = db.Column(db.String(20), nullable=False, default="pendente")
+    total = db.Column(db.Integer, nullable=False, default=0)
+    enviados = db.Column(db.Integer, nullable=False, default=0)
+    falhas = db.Column(db.Integer, nullable=False, default=0)
+    # Alunos que não quiseram avisos e ficaram de fora.
+    ignorados = db.Column(db.Integer, nullable=False, default=0)
+    criado_por = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=True)
+    criado_em = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        index=True,
+    )
+    concluido_em = db.Column(db.DateTime(timezone=True), nullable=True)
+
+
+class ComunicadoEnvio(db.Model):
+    """Um aluno na fila de um Comunicado.
+
+    Guarda só o id do aluno: o endereço é lido na hora de enviar, então
+    quem troca de email ou exclui a conta não recebe no endereço antigo.
+    """
+    __table_args__ = (
+        db.UniqueConstraint("comunicado_id", "estudante_id", name="uq_comunicado_envio"),
+    )
+
+    id = db.Column(db.Integer, primary_key=True)
+    comunicado_id = db.Column(db.Integer, db.ForeignKey('comunicado.id'), nullable=False, index=True)
+    estudante_id = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=False, index=True)
+    # pendente, enviando, enviado, falhou ou cancelado
+    status = db.Column(db.String(20), nullable=False, default="pendente", index=True)
+    tentado_em = db.Column(db.DateTime(timezone=True), nullable=True)
+    enviado_em = db.Column(db.DateTime(timezone=True), nullable=True, index=True)
+    erro = db.Column(db.String(200), nullable=True)

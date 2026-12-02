@@ -204,3 +204,47 @@ def agradecimento(nome):
 def formatar_valor(valor):
     reais = f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")
     return f"R$ {reais}"
+
+
+MOTIVO_AVISO_GERAL = (
+    "Você recebeu este aviso porque tem uma conta no Simu OAB."
+)
+MOTIVO_MENSAGEM_DIRETA = (
+    "Você recebeu esta mensagem do suporte do Simu OAB porque tem uma conta no site."
+)
+
+
+def trocar_nome(texto, nome):
+    """Troca {nome} pelo primeiro nome do aluno."""
+    return (texto or "").replace("{nome}", _primeiro_nome(nome))
+
+
+def aviso_do_suporte(nome, assunto, corpo, *, titulo="", botao_texto="", botao_url="",
+                     geral=True, descadastro=None):
+    """Email escrito pelo suporte no painel admin (Admin → Emails → Escrever).
+
+    geral: True para "todos os alunos" (rodapé de aviso); False para alunos
+    escolhidos um a um. descadastro: link para parar de receber avisos.
+    """
+    from app import texto_formatado
+
+    assunto = trocar_nome(assunto, nome)
+    titulo = trocar_nome(titulo, nome).strip()
+    corpo = trocar_nome(corpo, nome)
+
+    conteudo = ui.titulo(titulo) if titulo else ""
+    conteudo += texto_formatado.para_html(corpo)
+    texto = (f"{titulo}\n\n" if titulo else "") + texto_formatado.para_texto(corpo)
+    if botao_texto and botao_url:
+        conteudo += ui.botao(botao_url, botao_texto)
+        texto += f"\n\n{botao_texto}: {botao_url}"
+    conteudo += ui.assinatura(ASSINATURA, "Suporte Simu OAB")
+    texto += f"\n\n{ASSINATURA}\nSuporte Simu OAB"
+
+    resumo = texto_formatado.para_texto(corpo).replace("\n", " ")[:140]
+    return ui.montar(
+        assunto, conteudo, texto,
+        resumo=resumo,
+        motivo=MOTIVO_AVISO_GERAL if geral else MOTIVO_MENSAGEM_DIRETA,
+        descadastro=descadastro,
+    )

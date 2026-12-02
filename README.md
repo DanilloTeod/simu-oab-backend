@@ -66,6 +66,8 @@ SMTP_USE_TLS=true
 MAIL_FROM=Simulado OAB <noreply@example.com>
 # Opcional: para onde vão as mensagens de suporte (padrão: o endereço de MAIL_FROM)
 SUPPORT_EMAIL=suporte@example.com
+# Opcional: máximo de emails do "Escrever email" em 24 horas (padrão 400; o Gmail aceita ~500/dia)
+AVISOS_LIMITE_24H=400
 FRONTEND_URL=https://simu-oab.vercel.app
 ```
 
@@ -188,7 +190,9 @@ Atualiza nome, email e/ou senha da própria conta. `senha_atual` é obrigatória
 }
 ```
 
-Resposta `200` contém `estudante` atualizado (`id`, `nome`, `email`, `is_admin`) e um novo `token`. A alteração invalida os tokens de sessão anteriores, inclusive o usado na requisição; use o token retornado. Retorna `400` para dados inválidos, `401` para senha atual incorreta ou `409` para email já cadastrado.
+Também aceita `{"aceita_avisos": true|false}` sozinho (sem senha): é a opção "Receber avisos por email" de Minha conta.
+
+Resposta `200` contém `estudante` atualizado (`id`, `nome`, `email`, `is_admin`, `aceita_avisos`) e um novo `token`. A alteração invalida os tokens de sessão anteriores, inclusive o usado na requisição; use o token retornado. Retorna `400` para dados inválidos, `401` para senha atual incorreta ou `409` para email já cadastrado.
 
 ### `GET /api/perfil/dados`
 
@@ -343,7 +347,15 @@ Todas as rotas abaixo exigem `Authorization: Bearer <jwt>` de um administrador. 
 | `GET /api/admin/emails/<id>/previa` | O modelo preenchido com dados de exemplo, em HTML com as imagens embutidas. |
 | `POST /api/admin/emails/<id>/teste` | Envia o exemplo para `{"para": "email"}` (sem ele, para o email do próprio admin), com "[Teste]" no assunto (10 por minuto, 50 por dia). |
 | `GET /api/admin/apoiadores/previa-email?nome=` | O email de agradecimento em HTML, com as imagens embutidas, para a prévia no painel. |
+| `POST /api/admin/comunicados/previa` | "Escrever email": recebe `assunto`, `corpo` (texto com `**negrito**`, listas com `- `, `[link](https://...)`; sem HTML), `titulo`, `botao_texto`/`botao_url` (https) opcionais, `publico` (`todos` ou `selecionados` com `estudante_ids`) e `incluir_sem_avisos`. `{nome}` vira o primeiro nome de cada aluno. Devolve o HTML da prévia, `destinatarios`, `ignorados` (quem desligou os avisos) e a `cota` de 24 horas. |
+| `POST /api/admin/comunicados/teste` | Manda a prévia para `para` (ou o email do admin), com "[Teste]" no assunto. |
+| `POST /api/admin/comunicados` | Cria o envio com os mesmos campos e `confirmar_total` (o número de destinatários mostrado na prévia; se mudou, `409`). Cada aluno entra na fila (`comunicado_envio`). |
+| `POST /api/admin/comunicados/<id>/lote` | Manda o próximo lote (até 10, uma conexão SMTP) e devolve o progresso e `situacao`: `continua`, `fim`, `limite` (bateu `AVISOS_LIMITE_24H`; `cota.libera_em` diz quando abre vaga) ou `503` se o servidor de email não respondeu (os que faltam voltam para a fila). O painel chama em sequência. |
+| `POST /api/admin/comunicados/<id>/cancelar` | Tira da fila quem ainda não recebeu. |
+| `GET /api/admin/comunicados` | Últimos 30 envios com contagens, a cota e se o email está configurado. |
 | `DELETE /api/admin/users/<id>/history` | Apaga de vez todos os simulados e respostas do "revisar erros" da conta (estatísticas e erros pendentes somem junto); a conta continua ativa. Devolve `simulados_apagados` e `revisoes_apagadas`. |
+
+Os emails do "Escrever email" saem um por aluno (ninguém vê o endereço de outro), assinados pelo suporte. Os enviados para **todos os alunos** pulam quem desligou "Receber avisos por email" e trazem no rodapé o motivo e o link "Parar de receber" (página `/avisos?t=<token>` do site, que usa `GET`/`POST /api/avisos`); o email também leva `List-Unsubscribe` de um clique para o Gmail. Para alunos escolhidos, quem desligou os avisos fica de fora, a menos que o admin marque `incluir_sem_avisos` (para assuntos da própria conta).
 
 O sistema impede excluir a própria conta ou remover/excluir o último administrador. Ao excluir uma conta, o registro interno é mantido como marcador para preservar a relação técnica com simulados existentes; ele não pode mais entrar e não aparece na lista de contas. Só quando o admin exclui mantendo os simulados o nome e o email antigos ficam guardados para o painel; quando o próprio aluno exclui a conta (`DELETE /api/perfil`), nada que o identifique é guardado.
 

@@ -293,6 +293,7 @@ def dashboard_admin():
                 "is_admin": estudante.is_admin,
                 "online": estudante.id in presencas_por_estudante,
                 "extra_themes": normalizar_temas(estudante.temas_extras),
+                "accepts_notices": estudante.aceita_avisos,
                 "last_access": isoformat_utc(estudante.last_activity_at),
                 "simulations": simulados_por_estudante.get(estudante.id, []),
             }
