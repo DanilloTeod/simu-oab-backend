@@ -16,6 +16,7 @@ API REST para cadastro e autenticação de estudantes e persistência dos result
 - Exclusão que remove os dados pessoais e preserva os simulados anonimizados.
 - Permissões de administrador persistidas no banco de dados.
 - Suporte: "reportar erro" na questão durante a prova e "falar com o suporte" na página inicial, enviados por email com os dados da conta, da questão e a data/hora.
+- Apoiadores: quem fez um Pix de apoio informa nome e email ("Já fiz meu Pix"); o admin confere no banco e envia o email de agradecimento pelo painel.
 - Criação das tabelas SQLite durante a inicialização da aplicação.
 
 As questões do exame **não** são servidas por esta API: o frontend carrega os arquivos JSON de questões localmente. O backend guarda apenas o gabarito (`app/data/gabaritos.json`) para corrigir os simulados no servidor.
@@ -77,12 +78,14 @@ mas não compartilha contadores entre processos e perde os contadores ao reinici
 Configure Redis ou outro armazenamento compartilhado no deploy com múltiplos
 workers. Atrás de proxy reverso (ex.: PythonAnywhere), defina `TRUSTED_PROXIES=1` para que o limite use o IP real do cliente; deixe `0` se o app for exposto diretamente.
 
-Os emails (código de confirmação do cadastro e recuperação de senha) saem pelo módulo `app/email.py`, de um destes jeitos:
+Os emails (código de cadastro, recuperação de senha, suporte, avisos do Pix e agradecimento aos apoiadores) saem pelo módulo `app/email.py`, de um destes jeitos:
 
 - **SMTP**, por exemplo o Gmail com senha de app (`SMTP_HOST=smtp.gmail.com`; o PythonAnywhere gratuito bloqueia SMTP, mas abre exceção para o Gmail): `SMTP_HOST`, `SMTP_USERNAME`, `SMTP_PASSWORD` e `MAIL_FROM`; `SMTP_PORT` assume `587` e `SMTP_USE_TLS` assume `true` quando omitidos. `SMTP_USE_TLS=false` desativa STARTTLS e deve ser usado somente quando o servidor SMTP estiver em uma rede confiável.
 - **API HTTP da Brevo** (`api.brevo.com` está na allowlist do PythonAnywhere gratuito; exige remetente verificado e, para boa entrega, domínio próprio autenticado): defina `BREVO_API_KEY` e `MAIL_FROM`. Se `BREVO_API_KEY` estiver definida, ela tem prioridade sobre o SMTP.
 
 `MAIL_FROM` aceita `email@dominio` ou `Nome <email@dominio>`; no Gmail, use o mesmo endereço da conta de `SMTP_USERNAME`, e na Brevo, um remetente verificado. `FRONTEND_URL` é a origem pública do frontend e recebe o link `/?reset_token=...`. Na recuperação de senha, sem configuração ou em caso de falha no envio, a API mantém a resposta genérica e registra o erro no log do servidor. No cadastro, a falha no envio do código responde `503` (o aluno pode tentar de novo) e também é registrada no log. Nunca configure credenciais de email no frontend.
+
+Todos os emails têm versão em texto e em HTML com a mesma moldura (logo, cartão e rodapé), montada em `app/email_layout.py`; os textos de cada email ficam em `app/emails.py`. A logo e a arte de agradecimento (`app/static/email/`) vão anexadas ao próprio email (Content-ID), então aparecem no Gmail sem depender de outro servidor. Para refazer as imagens, edite os HTML de `scripts/imagens_email/` e rode `node scripts/imagens_email/gerar.mjs` (precisa do Playwright para Node).
 
 ### Login com Google
 
@@ -285,6 +288,10 @@ Rota pública (o JWT é opcional). Recebe `tipo` (`"questao"` para erro na quest
 
 Rota pública do botão "Apoie o projeto" (Pix). Desligado (o padrão), responde só `{"ativo": false}`. Ligado, devolve título, mensagem, texto do botão, lugares onde ele aparece, a chave, nome e cidade de quem recebe e `opcoes`: o Pix "copia e cola" (BR Code, montado em `app/pix.py`) para "qualquer valor" e para cada valor sugerido. O front só desenha o QR code a partir desse texto. Cache de 60 segundos; não registra nada sobre quem abriu.
 
+### `POST /api/apoio/confirmacao`
+
+"Já fiz meu Pix": recebe `{"nome": "...", "email": "...", "valor": "10,50", "mensagem": "..."}` (valor e mensagem opcionais) e responde `201`. Só funciona com o apoio ligado (`404` se desligado). Com sessão, liga o aviso à conta. Repetir com o mesmo email atualiza o aviso pendente em vez de criar outro. Manda um email ao suporte com o link do painel. Limites: 3 por 10 minutos e 10 por dia por IP, 100 por dia no site todo.
+
 ### `GET /api/simulados/historico`
 
 Aceita `page` (padrão `1`) e `per_page` (padrão `20`, máximo `100`). O corpo da
@@ -329,6 +336,10 @@ Todas as rotas abaixo exigem `Authorization: Bearer <jwt>` de um administrador. 
 | `DELETE /api/admin/users/<id>` | `?simulados=manter` (padrão) ou `apagar`. Troca o nome por `userdeleted<id>`, tira email e senha, revoga os tokens e desassocia presenças. Com `manter`, os simulados continuam e o nome e o email antigos ficam guardados em `nome_original`/`email_original`, visíveis só em `deleted_students` do painel (`original_name`, `original_email`). Com `apagar`, nada que identifique a pessoa é guardado. |
 | `GET /api/admin/apoio` | Configuração completa do apoio via Pix, como o público vê (`publico`) e uma prévia mesmo desligado (`previa`). |
 | `PUT /api/admin/apoio` | Salva a configuração: `ativo`, `tipo_chave` (`cpf`, `cnpj`, `email`, `telefone`, `aleatoria`), `chave` (validada e normalizada; CPF/CNPJ com dígito verificador), `nome_recebedor` (até 25), `cidade` (até 15), `descricao_pix`, `valores` (até 8, de R$ 1 a R$ 9.999,99), `titulo`, `mensagem`, `texto_botao` e `locais` (`inicio`, `rodape`, `menu`). Mudar chave, nome, cidade ou ligar/desligar manda um email de aviso ao suporte. |
+| `GET /api/admin/apoiadores` | Avisos de apoio ("Já fiz meu Pix"), pendentes primeiro, com `pendentes` e `email_configurado`. |
+| `POST /api/admin/apoiadores/<id>/agradecer` | Envia o email de agradecimento (com a arte e a logo) e marca como agradecido. Já agradecido responde `409`, a menos que receba `{"reenviar": true}`. Falha no envio responde `503` e não marca. |
+| `DELETE /api/admin/apoiadores/<id>` | Remove o aviso (ex.: Pix não encontrado no extrato). |
+| `GET /api/admin/apoiadores/previa-email?nome=` | O email de agradecimento em HTML, com as imagens embutidas, para a prévia no painel. |
 | `DELETE /api/admin/users/<id>/history` | Apaga de vez todos os simulados e respostas do "revisar erros" da conta (estatísticas e erros pendentes somem junto); a conta continua ativa. Devolve `simulados_apagados` e `revisoes_apagadas`. |
 
 O sistema impede excluir a própria conta ou remover/excluir o último administrador. Ao excluir uma conta, o registro interno é mantido como marcador para preservar a relação técnica com simulados existentes; ele não pode mais entrar e não aparece na lista de contas. Só quando o admin exclui mantendo os simulados o nome e o email antigos ficam guardados para o painel; quando o próprio aluno exclui a conta (`DELETE /api/perfil`), nada que o identifique é guardado.

@@ -7,7 +7,6 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from flask import Blueprint, request, jsonify, current_app
-from markupsafe import escape
 from flask_jwt_extended import (
     create_access_token,
     get_jwt,
@@ -19,7 +18,8 @@ from sqlalchemy.exc import IntegrityError
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.security import generate_password_hash
 
-from app.email import enviar_email
+from app import emails
+from app.email import enviar
 from app.extensions import db
 from app.extensions import limiter
 from app.models import CadastroPendente, Estudante
@@ -60,13 +60,7 @@ def _enviar_email_redefinicao(email, token):
         )
     frontend_url = frontend_url.strip().rstrip("/")
     reset_url = f"{frontend_url}/?{urlencode({'reset_token': token})}"
-    enviar_email(
-        email,
-        "Redefinição de senha",
-        "Recebemos uma solicitação para redefinir sua senha. "
-        f"Use este link em até uma hora: {reset_url}\n\n"
-        "Se você não solicitou a redefinição, ignore este email.",
-    )
+    enviar(email, emails.redefinicao_de_senha(reset_url))
 
 
 def email_configurado_como_admin(email):
@@ -122,22 +116,7 @@ def _novo_codigo(pendente):
 
 def _enviar_codigo_cadastro(email, nome, codigo):
     minutos = int(CODIGO_CADASTRO_VALIDADE.total_seconds() // 60)
-    primeiro_nome = nome.split()[0] if nome.split() else nome
-    texto = (
-        f"Olá, {primeiro_nome}!\n\n"
-        f"Seu código para confirmar a conta no Simulado OAB é: {codigo}\n\n"
-        f"Ele vale por {minutos} minutos. "
-        "Se você não pediu este cadastro, ignore este email."
-    )
-    html = (
-        f"<p>Olá, {escape(primeiro_nome)}!</p>"
-        "<p>Seu código para confirmar a conta no Simulado OAB é:</p>"
-        "<p style=\"font-size:28px;font-weight:bold;letter-spacing:6px;"
-        f"font-family:monospace\">{codigo}</p>"
-        f"<p>Ele vale por {minutos} minutos. "
-        "Se você não pediu este cadastro, ignore este email.</p>"
-    )
-    enviar_email(email, f"Seu código de confirmação: {codigo}", texto, html)
+    enviar(email, emails.codigo_de_cadastro(nome, codigo, minutos))
 
 
 def _registrar_falha_envio_codigo():

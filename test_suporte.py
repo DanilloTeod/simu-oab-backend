@@ -37,7 +37,7 @@ def test_erro_na_questao_logado_envia_dados_da_conta_e_da_questao(client, app, m
     assert email["To"] == "noreply@example.com"
     assert email["Reply-To"] == "aluna@example.com"
     assert "Erro na questão 1 do 47º Exame" in email["Subject"]
-    corpo = email.get_content()
+    corpo = email.get_body(("plain",)).get_content()
     for trecho in (
         "A alternativa B está cortada.",
         "Usuário: Aluna",
@@ -68,7 +68,7 @@ def test_suporte_de_visitante_usa_email_de_contato(client, monkeypatch):
     email = _enviada(servidor)
     assert email["Reply-To"] == "visitante@example.com"
     assert "(visitante)" in email["Subject"]
-    corpo = email.get_content()
+    corpo = email.get_body(("plain",)).get_content()
     assert "Usuário: visitante" in corpo
     assert "--- Questão ---" not in corpo
 
@@ -81,7 +81,7 @@ def test_token_invalido_envia_como_visitante(client, monkeypatch):
         headers={"Authorization": "Bearer token-quebrado"},
     )
     assert resposta.status_code == 200
-    assert "Usuário: visitante" in _enviada(servidor).get_content()
+    assert "Usuário: visitante" in _enviada(servidor).get_body(("plain",)).get_content()
 
 
 def test_suporte_rejeita_dados_invalidos(client, monkeypatch):

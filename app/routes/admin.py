@@ -8,7 +8,7 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.date_utils import isoformat_utc
-from app.models import Estudante, Presenca, RespostaRevisao, ResultadoSimulado
+from app.models import Apoiador, Estudante, Presenca, RespostaRevisao, ResultadoSimulado
 from app.temas import TEMAS_EXTRAS, normalizar_temas
 from app.validators import email_valido, erro_de_senha
 from app.extensions import limiter
@@ -84,6 +84,11 @@ def excluir_conta(estudante, apagar_simulados, guardar_identificacao=False):
     else:
         estudante.nome_original = None
         estudante.email_original = None
+        # Avisos de apoio via Pix também identificam a pessoa (LGPD).
+        Apoiador.query.filter(
+            (Apoiador.estudante_id == estudante.id)
+            | (Apoiador.email == estudante.email.lower())
+        ).delete(synchronize_session=False)
     db.session.query(Presenca).filter_by(
         estudante_id=estudante.id
     ).update({"estudante_id": None}, synchronize_session=False)

@@ -127,3 +127,27 @@ class Configuracao(db.Model):
         default=lambda: datetime.now(timezone.utc),
     )
     atualizado_por = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=True)
+
+
+class Apoiador(db.Model):
+    """Pessoa que avisou pelo site ("Já fiz meu Pix") que apoiou o projeto.
+
+    O Pix não avisa o site: o admin confere no extrato do banco e manda o
+    email de agradecimento pelo painel. Guardamos só o necessário para isso.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    nome = db.Column(db.String(120), nullable=False)
+    email = db.Column(db.String(150), nullable=False, index=True)
+    # Valor que a pessoa disse ter enviado (opcional, ajuda a achar no extrato).
+    valor = db.Column(db.Float, nullable=True)
+    mensagem = db.Column(db.String(500), nullable=True)
+    # Conta conectada no momento do aviso (vazio para visitantes).
+    estudante_id = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=True, index=True)
+    criado_em = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    agradecido_em = db.Column(db.DateTime(timezone=True), nullable=True)
+    agradecido_por = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=True)
+    envios = db.Column(db.Integer, nullable=False, default=0, server_default=text("0"))

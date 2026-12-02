@@ -20,6 +20,8 @@ import urllib.request
 from email.message import EmailMessage
 from email.utils import parseaddr
 
+from flask import has_request_context, request
+
 BREVO_URL = "https://api.brevo.com/v3/smtp/email"
 
 
@@ -37,19 +39,43 @@ def email_configurado():
     return all(_valor(nome) for nome in ("SMTP_HOST", "SMTP_USERNAME", "SMTP_PASSWORD"))
 
 
-def enviar_email(destinatario, assunto, texto, html=None, reply_to=None):
+def enviar(destinatario, email, reply_to=None):
+    """Envia um EmailPronto (app/email_layout.py), com as imagens embutidas."""
+    enviar_email(
+        destinatario, email.assunto, email.texto, email.html,
+        reply_to=reply_to, imagens=email.imagens,
+    )
+
+
+def enviar_email(destinatario, assunto, texto, html=None, reply_to=None, imagens=None):
     """Envia um email. Levanta RuntimeError ou OSError se não conseguir.
 
     reply_to: endereço que recebe a resposta (ex.: o aluno que pediu suporte).
+    imagens: lista de app.email_layout.Imagem citadas no HTML como cid:.
     """
     remetente = _valor("MAIL_FROM")
     if not remetente:
         raise RuntimeError("Configuração de email incompleta; defina: MAIL_FROM")
 
     if _valor("BREVO_API_KEY"):
-        _enviar_pela_brevo(remetente, destinatario, assunto, texto, html, reply_to)
+        _enviar_pela_brevo(
+            remetente, destinatario, assunto, texto,
+            _html_com_imagens_hospedadas(html, imagens), reply_to,
+        )
     else:
-        _enviar_por_smtp(remetente, destinatario, assunto, texto, html, reply_to)
+        _enviar_por_smtp(remetente, destinatario, assunto, texto, html, reply_to, imagens)
+
+
+def _html_com_imagens_hospedadas(html, imagens):
+    """Na Brevo as imagens vão por link para /static/email/ desta API."""
+    if not html or not imagens:
+        return html
+    base = request.host_url if has_request_context() else None
+    for imagem in imagens:
+        if base:
+            url = f"{base}static/email/{imagem.arquivo}"
+            html = html.replace(f"cid:{imagem.cid}", url)
+    return html
 
 
 def _enviar_pela_brevo(remetente, destinatario, assunto, texto, html, reply_to=None):
@@ -90,7 +116,7 @@ def _enviar_pela_brevo(remetente, destinatario, assunto, texto, html, reply_to=N
         raise RuntimeError(f"Brevo respondeu {erro.code}: {detalhe}") from erro
 
 
-def _enviar_por_smtp(remetente, destinatario, assunto, texto, html, reply_to=None):
+def _enviar_por_smtp(remetente, destinatario, assunto, texto, html, reply_to=None, imagens=None):
     configuracao = {
         "SMTP_HOST": _valor("SMTP_HOST"),
         "SMTP_USERNAME": _valor("SMTP_USERNAME"),
@@ -124,6 +150,14 @@ def _enviar_por_smtp(remetente, destinatario, assunto, texto, html, reply_to=Non
     mensagem.set_content(texto)
     if html:
         mensagem.add_alternative(html, subtype="html")
+        if imagens:
+            parte_html = mensagem.get_payload()[1]
+            for imagem in imagens:
+                parte_html.add_related(
+                    imagem.conteudo(), "image", imagem.tipo,
+                    cid=f"<{imagem.cid}>", filename=imagem.arquivo,
+                    disposition="inline",
+                )
 
     with smtplib.SMTP(configuracao["SMTP_HOST"], porta, timeout=10) as servidor:
         if usar_tls:

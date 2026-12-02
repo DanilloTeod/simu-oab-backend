@@ -19,7 +19,8 @@ from flask_jwt_extended import get_jwt_identity, verify_jwt_in_request
 from flask_limiter.util import get_remote_address
 
 from app.date_utils import isoformat_utc
-from app.email import email_configurado, enviar_email
+from app import emails
+from app.email import email_configurado, enviar
 from app.extensions import db, limiter
 from app.gabaritos import gabarito_da_edicao
 from app.models import Estudante, ResultadoSimulado
@@ -113,39 +114,47 @@ def _validar_questao(dados):
     }, None
 
 
-def _linhas_do_usuario(estudante, email_contato):
+def _campos_do_usuario(estudante, email_contato):
+    """Pares (campo, valor) de quem enviou."""
     if estudante is None:
-        linhas = ["Usuário: visitante (sem conta conectada)"]
-        linhas.append(f"Email de contato: {email_contato or 'não informado'}")
-        return linhas
+        return [
+            ("Usuário", "visitante (sem conta conectada)"),
+            ("Email de contato", email_contato or "não informado"),
+        ]
     simulados = ResultadoSimulado.query.filter_by(estudante_id=estudante.id).count()
     return [
-        f"Usuário: {estudante.nome}",
-        f"ID da conta: {estudante.id}",
-        f"Email da conta: {estudante.email}",
-        f"Login com Google: {'sim' if estudante.google_sub else 'não'}",
-        f"Administrador: {'sim' if estudante.is_admin else 'não'}",
-        f"Simulados salvos: {simulados}",
-        f"Última atividade: {isoformat_utc(estudante.last_activity_at) or '-'}",
+        ("Usuário", estudante.nome),
+        ("ID da conta", estudante.id),
+        ("Email da conta", estudante.email),
+        ("Login com Google", "sim" if estudante.google_sub else "não"),
+        ("Administrador", "sim" if estudante.is_admin else "não"),
+        ("Simulados salvos", simulados),
+        ("Última atividade", isoformat_utc(estudante.last_activity_at) or "-"),
     ]
 
 
-def _linhas_da_questao(questao):
+def _campos_da_questao(questao):
     posicao = ""
     if questao["posicao"]:
         posicao = f" (questão {questao['posicao']}"
         posicao += f" de {questao['total']})" if questao["total"] else ")"
-    linhas = [
-        "",
-        "--- Questão ---",
-        f"Edição: {questao['edicao']}º Exame",
-        f"Número na prova oficial: {questao['numero']}{posicao}",
-        f"Matéria: {questao['materia']}",
-        f"Modo do simulado: {questao['modo'] or '-'}",
-        f"Alternativa marcada pelo aluno: {(questao['marcada'] or 'nenhuma').upper()}",
-        f"Gabarito no servidor: {(questao['correta'] or 'anulada').upper()}",
-        f"Aluno já tinha visto a resposta: {'sim' if questao['revelada'] else 'não'}",
+    return [
+        ("Edição", f"{questao['edicao']}º Exame"),
+        ("Número na prova oficial", f"{questao['numero']}{posicao}"),
+        ("Matéria", questao["materia"]),
+        ("Modo do simulado", questao["modo"] or "-"),
+        ("Alternativa marcada pelo aluno", (questao["marcada"] or "nenhuma").upper()),
+        ("Gabarito no servidor", (questao["correta"] or "anulada").upper()),
+        ("Aluno já tinha visto a resposta", "sim" if questao["revelada"] else "não"),
     ]
+
+
+def _linhas(campos):
+    return [f"{campo}: {valor}" for campo, valor in campos]
+
+
+def _linhas_da_questao(questao):
+    linhas = ["", "--- Questão ---", *_linhas(_campos_da_questao(questao))]
     if questao["enunciado"]:
         linhas += ["", "Enunciado:", questao["enunciado"]]
     for opcao, texto in questao["alternativas"].items():
@@ -203,28 +212,39 @@ def enviar_mensagem_suporte():
         assunto = "[Simu OAB] Mensagem de suporte"
     assunto += " (visitante)" if estudante is None else f" (conta {estudante.id})"
 
+    remetente = _campos_do_usuario(estudante, email_contato)
+    envio = [
+        ("Data e hora", f"{agora.astimezone(HORARIO_BRASILIA):%d/%m/%Y %H:%M:%S} (Brasília)"),
+        ("UTC", isoformat_utc(agora)),
+        ("Página", _texto(dados.get("pagina"), MAX_CURTO) or "-"),
+        ("Navegador", _texto(request.headers.get("User-Agent"), 300) or "-"),
+        ("IP", get_remote_address() or "-"),
+    ]
     linhas = [
         "Mensagem:",
         mensagem,
         "",
         "--- Enviado por ---",
-        *_linhas_do_usuario(estudante, email_contato),
+        *_linhas(remetente),
         "",
-        f"Data e hora: {agora.astimezone(HORARIO_BRASILIA):%d/%m/%Y %H:%M:%S} (Brasília)",
-        f"UTC: {isoformat_utc(agora)}",
-        f"Página: {_texto(dados.get('pagina'), MAX_CURTO) or '-'}",
-        f"Navegador: {_texto(request.headers.get('User-Agent'), 300) or '-'}",
-        f"IP: {get_remote_address() or '-'}",
+        *_linhas(envio),
     ]
+    dados_questao = None
     if questao:
         linhas += _linhas_da_questao(questao)
+        dados_questao = {
+            "campos": _campos_da_questao(questao),
+            "enunciado": questao["enunciado"],
+            "alternativas": list(questao["alternativas"].items()),
+        }
 
     responder_para = estudante.email if estudante else email_contato
     try:
-        enviar_email(
+        enviar(
             destinatario,
-            assunto,
-            "\n".join(linhas) + "\n",
+            emails.mensagem_ao_suporte(
+                assunto, "\n".join(linhas), mensagem, remetente, envio, dados_questao,
+            ),
             reply_to=responder_para,
         )
     except (OSError, RuntimeError):
