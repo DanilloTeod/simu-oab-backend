@@ -135,12 +135,14 @@ def create_app(test_config=None):
     from app.routes.simulados import simulados_bp
     from app.routes.revisao import revisao_bp
     from app.routes.suporte import suporte_bp
+    from app.routes.apoio import apoio_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(admin_bp)
     app.register_blueprint(simulados_bp)
     app.register_blueprint(revisao_bp)
     app.register_blueprint(suporte_bp)
+    app.register_blueprint(apoio_bp)
 
     @app.after_request
     def adicionar_headers_de_seguranca(resposta):

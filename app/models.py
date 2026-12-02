@@ -107,3 +107,18 @@ class CadastroPendente(db.Model):
     tentativas = db.Column(db.Integer, nullable=False, default=0)
     expira_em = db.Column(db.DateTime(timezone=True), nullable=False)
     enviado_em = db.Column(db.DateTime(timezone=True), nullable=False)
+
+
+class Configuracao(db.Model):
+    """Configurações do site editadas pelo admin (uma linha por assunto).
+
+    Ex.: chave "apoio_pix" guarda o botão "Apoie o projeto".
+    """
+    chave = db.Column(db.String(50), primary_key=True)
+    valor = db.Column(db.JSON, nullable=False)
+    atualizado_em = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    atualizado_por = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=True)
