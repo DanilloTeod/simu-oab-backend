@@ -187,6 +187,14 @@ Atualiza nome, email e/ou senha da própria conta. `senha_atual` é obrigatória
 
 Resposta `200` contém `estudante` atualizado (`id`, `nome`, `email`, `is_admin`) e um novo `token`. A alteração invalida os tokens de sessão anteriores, inclusive o usado na requisição; use o token retornado. Retorna `400` para dados inválidos, `401` para senha atual incorreta ou `409` para email já cadastrado.
 
+### `GET /api/perfil/dados`
+
+Baixa um JSON com tudo o que o servidor guarda sobre a conta logada (dados da conta, simulados e respostas do "revisar erros"). Atende ao direito de acesso e portabilidade da LGPD. Limite de 10 por hora.
+
+### `DELETE /api/perfil`
+
+O próprio aluno exclui a conta. Recebe `{"senha_atual": "..."}` (conta criada pelo Google sem senha: `{"confirmacao_email": "<email da conta>"}`). Apaga simulados, respostas e presenças, tira nome, email e acesso, e derruba as sessões. O último administrador e os emails de `ADMIN_EMAILS` não podem se excluir (409). Limite de 10 por hora.
+
 ### `POST /api/senha/recuperar`
 
 Solicita email de recuperação com `{"email":"ana@example.com"}`. Sempre retorna `200` e a mesma mensagem, exista ou não uma conta com esse email. O link enviado usa `FRONTEND_URL/?reset_token=...`; o token expira em uma hora.

@@ -65,6 +65,42 @@ def apagar_historico(estudante_id):
     return simulados, revisoes
 
 
+def excluir_conta(estudante, apagar_simulados):
+    """Tira nome, email e acesso da conta. Não faz commit.
+
+    A linha do estudante continua (marcada como excluída) para que o id
+    nunca seja reaproveitado por outra conta e os tokens antigos sigam
+    recusados. Sem apagar_simulados, os simulados ficam ligados ao apelido
+    userdeleted<id>, sem nada que identifique a pessoa.
+    """
+    db.session.query(Presenca).filter_by(
+        estudante_id=estudante.id
+    ).update({"estudante_id": None}, synchronize_session=False)
+    if apagar_simulados:
+        apagar_historico(estudante.id)
+    estudante.nome = nome_conta_excluida(estudante.id)
+    estudante.email = f"excluida-{estudante.id}@invalid.invalid"
+    estudante.google_sub = None
+    estudante.is_admin = False
+    estudante.is_deleted = True
+    estudante.temas_extras = None
+    estudante.set_senha(secrets.token_urlsafe(32))
+
+
+def conta_protegida(estudante):
+    """Motivo para não excluir a conta, ou None se puder excluir."""
+    if email_inicial_admin(estudante.email):
+        return "Remova este email de ADMIN_EMAILS antes de excluir a conta."
+    if estudante.is_admin:
+        total_administradores = Estudante.query.filter(
+            Estudante.is_admin.is_(True),
+            Estudante.is_deleted.is_(False),
+        ).count()
+        if total_administradores <= 1:
+            return "Não é possível excluir o último administrador."
+    return None
+
+
 def email_inicial_admin(email):
     emails = {
         item.strip().lower()
@@ -362,35 +398,11 @@ def excluir_usuario_admin(estudante_id):
     if not estudante or estudante.is_deleted:
         return jsonify({"erro": "Conta não encontrada."}), 404
 
-    if email_inicial_admin(estudante.email):
-        return jsonify({
-            "erro": "Remova este email de ADMIN_EMAILS antes de excluir a conta."
-        }), 409
+    motivo = conta_protegida(estudante)
+    if motivo:
+        return jsonify({"erro": motivo}), 409
 
-    if estudante.is_admin:
-        total_administradores = Estudante.query.filter(
-            Estudante.is_admin.is_(True),
-            Estudante.is_deleted.is_(False),
-        ).count()
-        if total_administradores <= 1:
-            return jsonify({
-                "erro": "Não é possível excluir o último administrador."
-            }), 409
-
-    db.session.query(Presenca).filter_by(
-        estudante_id=estudante.id
-    ).update({"estudante_id": None}, synchronize_session=False)
-    if destino == "apagar":
-        apagar_historico(estudante.id)
-    # A linha do estudante continua (marcada como excluída) para que o id
-    # nunca seja reaproveitado por outra conta e os tokens antigos sigam
-    # recusados.
-    estudante.nome = nome_conta_excluida(estudante.id)
-    estudante.email = f"excluida-{estudante.id}@invalid.invalid"
-    estudante.google_sub = None
-    estudante.is_admin = False
-    estudante.is_deleted = True
-    estudante.set_senha(secrets.token_urlsafe(32))
+    excluir_conta(estudante, apagar_simulados=destino == "apagar")
     db.session.commit()
 
     if destino == "apagar":
