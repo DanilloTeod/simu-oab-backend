@@ -1,8 +1,9 @@
 from math import ceil
+from time import monotonic
 
 from app.extensions import db, limiter # importa banco de dados
 from flask_jwt_extended import jwt_required, get_jwt_identity # função que gera token jwt
-from app.models import ResultadoSimulado
+from app.models import RespostaRevisao, ResultadoSimulado
 from app.date_utils import isoformat_utc
 from app.validators import validar_simulado
 
@@ -170,3 +171,35 @@ def estatisticas():
         ),
         "evolution": evolucao[-MAX_PONTOS_EVOLUCAO:],
     }), 200
+
+
+# Números públicos da página inicial ("X questões resolvidas no site").
+# A soma roda no banco (sem carregar as respostas) e fica guardada na memória
+# do processo por alguns minutos, então muitos acessos custam uma consulta só.
+CACHE_PUBLICO_SEGUNDOS = 600
+_cache_publico = {"valor": None, "expira_em": 0.0}
+
+
+def _numeros_publicos():
+    agora = monotonic()
+    if _cache_publico["valor"] is not None and agora < _cache_publico["expira_em"]:
+        return _cache_publico["valor"]
+    simulados, questoes = db.session.query(
+        db.func.count(ResultadoSimulado.id),
+        db.func.coalesce(db.func.sum(ResultadoSimulado.questoes_totais), 0),
+    ).one()
+    revisoes = db.session.query(db.func.count(RespostaRevisao.id)).scalar() or 0
+    valor = {
+        "questions_solved": int(questoes) + int(revisoes),
+        "completed_simulations": int(simulados),
+    }
+    _cache_publico.update(valor=valor, expira_em=agora + CACHE_PUBLICO_SEGUNDOS)
+    return valor
+
+
+@simulados_bp.route('/api/estatisticas/publicas', methods=['GET'])
+@limiter.limit("60 per minute")
+def estatisticas_publicas():
+    resposta = jsonify(_numeros_publicos())
+    resposta.headers["Cache-Control"] = f"public, max-age={CACHE_PUBLICO_SEGUNDOS}"
+    return resposta, 200
