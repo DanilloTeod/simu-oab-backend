@@ -26,7 +26,7 @@ def _site(caminho=""):
 
 
 def _codigo(admin):
-    return emails.codigo_de_cadastro(admin.nome, "482915", 15)
+    return emails.codigo_de_cadastro(admin.nome, "482915", 15, admin.email)
 
 
 def _senha(admin):

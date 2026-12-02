@@ -197,3 +197,16 @@ def test_teste_de_email_vai_para_o_endereco_escolhido(client, app, monkeypatch):
     assert resposta.status_code == 200
     assert _enviados(servidor)[-1]["To"] == "outro@example.com"
     assert client.post("/api/admin/emails/agradecimento/teste", json={"para": "x"}, headers=admin).status_code == 400
+
+
+def test_email_do_codigo_tem_botao_que_preenche_o_codigo(client, monkeypatch):
+    _, servidor = smtp_mock(monkeypatch)
+    client.post("/api/cadastro", json={"nome": "Ana Souza", "email": "Ana@Example.com", "senha": "senha-forte-1"})
+    email = _enviados(servidor)[-1]
+    html = email.get_body(("html",)).get_content()
+    texto = email.get_body(("plain",)).get_content()
+    codigo = email["Subject"].rsplit(" ", 1)[-1]
+    link = f"http://localhost:5173/cadastro#email=ana%40example.com&amp;codigo={codigo}"
+    assert link in html and "Confirmar minha conta" in html
+    assert link.replace("&amp;", "&") in texto
+    assert "user-select:all" in html
