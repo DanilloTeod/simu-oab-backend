@@ -3,7 +3,8 @@
 O servidor grava o acerto de cada questão ("is_correct" e "acertou") e o total
 de acertos ("questoes_corretas") no momento em que o aluno envia. Se um
 gabarito for corrigido depois, esses valores antigos não mudam sozinhos.
-Este script refaz a correção a partir de app/data/gabaritos.json.
+Este script refaz a correção a partir de app/data/gabaritos.json e também
+atualiza a matéria gravada em cada resposta.
 
 Primeiro rode sem nada para só ver o que mudaria (não grava):
 
@@ -23,12 +24,24 @@ from app.gabaritos import gabarito_da_edicao, resposta_correta  # noqa: E402
 from app.models import RespostaRevisao, ResultadoSimulado  # noqa: E402
 
 
+def _questao(edicao, question_id):
+    gabarito = gabarito_da_edicao(edicao)
+    if not gabarito or question_id not in gabarito:
+        return None
+    return gabarito[question_id]
+
+
 def _acerto_atual(edicao, question_id, opcao):
     """Acerto pelo gabarito atual, ou None se a questão não existir mais."""
-    gabarito = gabarito_da_edicao(edicao)
-    if not gabarito or question_id not in gabarito or not opcao:
+    questao = _questao(edicao, question_id)
+    if questao is None or not opcao:
         return None
-    return resposta_correta(gabarito[question_id], str(opcao).lower())
+    return resposta_correta(questao, str(opcao).lower())
+
+
+def _materia_atual(edicao, question_id):
+    questao = _questao(edicao, question_id)
+    return questao["materia"] if questao else None
 
 
 def recorrigir(aplicar=False):
@@ -53,6 +66,10 @@ def recorrigir(aplicar=False):
                     f"{edicao}º questão {resposta.get('question_id')} "
                     f"marcou {resposta.get('selected_option')} -> {'acerto' if acerto else 'erro'}"
                 )
+            # Matéria também vem do gabarito (nomes unificados, ex.: "eca").
+            materia = _materia_atual(edicao, resposta.get("question_id"))
+            if materia and resposta.get("subject") != materia:
+                nova["subject"] = materia
             novas.append(nova)
         if novas != respostas:
             resumo["simulados"] += 1
@@ -65,11 +82,17 @@ def recorrigir(aplicar=False):
 
     for revisao in RespostaRevisao.query.order_by(RespostaRevisao.id).all():
         acerto = _acerto_atual(revisao.edicao_prova, revisao.question_id, revisao.alternativa_marcada)
-        if acerto is not None and acerto != revisao.acertou:
+        materia = _materia_atual(revisao.edicao_prova, revisao.question_id)
+        muda_acerto = acerto is not None and acerto != revisao.acertou
+        muda_materia = materia is not None and materia != revisao.materia
+        if muda_acerto or muda_materia:
             resumo["revisoes"] += 1
             resumo["alunos"].add(revisao.estudante_id)
             if aplicar:
-                revisao.acertou = acerto
+                if muda_acerto:
+                    revisao.acertou = acerto
+                if muda_materia:
+                    revisao.materia = materia
 
     if aplicar:
         db.session.commit()
@@ -86,7 +109,7 @@ def main():
     for linha in resumo["mudancas"]:
         print(linha)
     print(
-        f"{resumo['simulados']} simulado(s) com {resumo['questoes']} questão(ões) mudando, "
+        f"{resumo['simulados']} simulado(s) mudando ({resumo['questoes']} questão(ões) com acerto diferente), "
         f"{resumo['revisoes']} resposta(s) do modo revisão, {resumo['alunos']} aluno(s)."
     )
     if aplicar:

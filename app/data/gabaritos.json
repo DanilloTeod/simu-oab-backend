@@ -170,11 +170,11 @@
   },
   "43": {
    "correta": "b",
-   "materia": "civil"
+   "materia": "eca"
   },
   "44": {
    "correta": "b",
-   "materia": "civil"
+   "materia": "eca"
   },
   "45": {
    "correta": "c",
@@ -302,23 +302,23 @@
   },
   "76": {
    "correta": "c",
-   "materia": "processotrabalhista"
+   "materia": "processualtrabalho"
   },
   "77": {
    "correta": "b",
-   "materia": "processotrabalhista"
+   "materia": "processualtrabalho"
   },
   "78": {
    "correta": "a",
-   "materia": "processotrabalhista"
+   "materia": "processualtrabalho"
   },
   "79": {
    "correta": "a",
-   "materia": "processotrabalhista"
+   "materia": "processualtrabalho"
   },
   "80": {
    "correta": "c",
-   "materia": "processotrabalhista"
+   "materia": "processualtrabalho"
   }
  },
  "40": {
@@ -814,11 +814,11 @@
   },
   "43": {
    "correta": "a",
-   "materia": "estatutodacriancaedoadolescente"
+   "materia": "eca"
   },
   "44": {
    "correta": "b",
-   "materia": "estatutodacriancaedoadolescente"
+   "materia": "eca"
   },
   "45": {
    "correta": "a",
@@ -894,7 +894,7 @@
   },
   "63": {
    "correta": "a",
-   "materia": "penal"
+   "materia": "processualpenal"
   },
   "64": {
    "correta": "a",
@@ -946,23 +946,23 @@
   },
   "76": {
    "correta": "c",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "77": {
    "correta": "d",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "78": {
    "correta": "b",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "79": {
    "correta": "a",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "80": {
    "correta": "a",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   }
  },
  "42": {
@@ -1136,11 +1136,11 @@
   },
   "43": {
    "correta": null,
-   "materia": "estatutodacriancaedoadolescente"
+   "materia": "eca"
   },
   "44": {
    "correta": "c",
-   "materia": "estatutodacriancaedoadolescente"
+   "materia": "eca"
   },
   "45": {
    "correta": "c",
@@ -1268,23 +1268,23 @@
   },
   "76": {
    "correta": "a",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "77": {
    "correta": "d",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "78": {
    "correta": "a",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "79": {
    "correta": "d",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "80": {
    "correta": "b",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   }
  },
  "43": {
@@ -1458,11 +1458,11 @@
   },
   "43": {
    "correta": "b",
-   "materia": "estatutodacriancaedoadolescente"
+   "materia": "eca"
   },
   "44": {
    "correta": "d",
-   "materia": "estatutodacriancaedoadolescente"
+   "materia": "eca"
   },
   "45": {
    "correta": "a",
@@ -1590,23 +1590,23 @@
   },
   "76": {
    "correta": "c",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "77": {
    "correta": "c",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "78": {
    "correta": "a",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "79": {
    "correta": "d",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "80": {
    "correta": "a",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   }
  },
  "44": {
@@ -1780,11 +1780,11 @@
   },
   "43": {
    "correta": "a",
-   "materia": "estatutodacriancaedoadolescente"
+   "materia": "eca"
   },
   "44": {
    "correta": "a",
-   "materia": "estatutodacriancaedoadolescente"
+   "materia": "eca"
   },
   "45": {
    "correta": "b",
@@ -1904,7 +1904,7 @@
   },
   "74": {
    "correta": "a",
-   "materia": "processualdotrabalho"
+   "materia": "trabalho"
   },
   "75": {
    "correta": "c",
@@ -1912,23 +1912,23 @@
   },
   "76": {
    "correta": "a",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "77": {
    "correta": "d",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "78": {
    "correta": "b",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "79": {
    "correta": "b",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "80": {
    "correta": "a",
-   "materia": "trabalho"
+   "materia": "processualtrabalho"
   }
  },
  "45": {
@@ -2102,11 +2102,11 @@
   },
   "43": {
    "correta": "d",
-   "materia": "estatutodacriancaedoadolescente"
+   "materia": "eca"
   },
   "44": {
    "correta": "c",
-   "materia": "estatutodacriancaedoadolescente"
+   "materia": "eca"
   },
   "45": {
    "correta": "b",
@@ -2234,23 +2234,23 @@
   },
   "76": {
    "correta": "c",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "77": {
    "correta": "b",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "78": {
    "correta": "b",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "79": {
    "correta": "a",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   },
   "80": {
    "correta": "a",
-   "materia": "processualdotrabalho"
+   "materia": "processualtrabalho"
   }
  },
  "46": {
@@ -2288,11 +2288,11 @@
   },
   "9": {
    "correta": "b",
-   "materia": "filosofia"
+   "materia": "filosofiadodireito"
   },
   "10": {
    "correta": "c",
-   "materia": "filosofia"
+   "materia": "filosofiadodireito"
   },
   "11": {
    "correta": "c",
@@ -2496,7 +2496,7 @@
   },
   "61": {
    "correta": "b",
-   "materia": "processualpenal"
+   "materia": "penal"
   },
   "62": {
    "correta": "c",
@@ -2658,11 +2658,11 @@
   },
   "21": {
    "correta": "a",
-   "materia": "internacionalpublico"
+   "materia": "internacional"
   },
   "22": {
    "correta": "c",
-   "materia": "internacionalprivado"
+   "materia": "internacional"
   },
   "23": {
    "correta": "a",
