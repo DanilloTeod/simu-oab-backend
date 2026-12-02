@@ -9,6 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.date_utils import isoformat_utc
 from app.models import Apoiador, Estudante, Presenca, RespostaRevisao, ResultadoSimulado
+from app.idempotencia import apagar_envios
 from app.temas import TEMAS_EXTRAS, normalizar_temas
 from app.validators import email_valido, erro_de_senha
 from app.extensions import limiter
@@ -62,6 +63,8 @@ def apagar_historico(estudante_id):
     revisoes = RespostaRevisao.query.filter_by(
         estudante_id=estudante_id
     ).delete(synchronize_session=False)
+    # As chaves de reenvio guardam uma cópia da resposta do salvar.
+    apagar_envios(estudante_id)
     return simulados, revisoes
 
 
@@ -94,6 +97,8 @@ def excluir_conta(estudante, apagar_simulados, guardar_identificacao=False):
     ).update({"estudante_id": None}, synchronize_session=False)
     if apagar_simulados:
         apagar_historico(estudante.id)
+    else:
+        apagar_envios(estudante.id)
     estudante.nome = nome_conta_excluida(estudante.id)
     estudante.email = f"excluida-{estudante.id}@invalid.invalid"
     estudante.google_sub = None

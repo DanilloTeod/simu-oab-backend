@@ -121,6 +121,7 @@ def create_app(test_config=None):
             "X-Page",
             "X-Per-Page",
             "X-Total-Pages",
+            "Idempotent-Replayed",
         ],
     )
 
