@@ -1076,7 +1076,7 @@ def _payload_simulado(**mudancas):
             {"question_id": 1, "subject": "civil",
              "selected_option": "a", "is_correct": True},
             {"question_id": 30, "subject": "penal",
-             "selected_option": "b", "is_correct": False},
+             "selected_option": "c", "is_correct": False},
         ],
     }
     payload.update(mudancas)
@@ -1210,7 +1210,7 @@ def _revisar(client, headers, *respostas):
 def test_revisao_lista_questoes_erradas_priorizando_materia_fraca(client, app):
     token = token_para(app, app.config["TEST_STUDENT_ID"])
     headers = {"Authorization": f"Bearer {token}"}
-    # Ed. 45: acerta Q1 (ética) e erra Q30 (administrativo, gabarito "d").
+    # Ed. 45: acerta Q1 (ética) e erra Q30 (administrativo, gabarito "b").
     _salvar(client, headers)
     # Ed. 46: erra Q1 (ética, gabarito "c") e acerta Q31 (administrativo).
     _salvar(client, headers, edition=46, answers=[
@@ -1243,7 +1243,7 @@ def test_salvar_simulado_com_varias_edicoes(client, app):
     """Treino por matéria: edition 0 e cada resposta com a sua edição."""
     token = token_para(app, app.config["TEST_STUDENT_ID"])
     headers = {"Authorization": f"Bearer {token}"}
-    # Erra a Q30 da 45 (gabarito "d") e acerta a Q1 da 46 (gabarito "c").
+    # Erra a Q30 da 45 (gabarito "b") e acerta a Q1 da 46 (gabarito "c").
     _salvar(client, headers, edition=0, total_questions=3, answers=[
         {"edition": 45, "question_id": 30, "selected_option": "c"},
         {"edition": "46", "question_id": 1, "selected_option": "c"},
@@ -1287,7 +1287,7 @@ def test_acertar_na_revisao_tira_questao_da_fila(client, app):
     headers = {"Authorization": f"Bearer {token}"}
     _salvar(client, headers)
 
-    resposta = _revisar(client, headers, (45, 30, "D"))
+    resposta = _revisar(client, headers, (45, 30, "B"))
     assert resposta.status_code == 201
     assert resposta.get_json()["correct"] == 1
 
@@ -1357,7 +1357,7 @@ def test_revisao_exige_login_e_isola_alunos(client, app):
 
 def test_salvar_simulado_corrige_com_gabarito_do_servidor(client, app):
     token = token_para(app, app.config["TEST_STUDENT_ID"])
-    # Cliente tenta forjar: diz que acertou tudo, mas Q30 é "d" e Q40 é "a".
+    # Cliente tenta forjar: diz que acertou tudo, mas Q30 é "b" e Q40 é "a".
     resposta = client.post(
         "/api/simulados/salvar",
         json={
@@ -1368,7 +1368,7 @@ def test_salvar_simulado_corrige_com_gabarito_do_servidor(client, app):
                 {"question_id": 1, "subject": "civil",
                  "selected_option": "A", "is_correct": True},
                 {"question_id": 30, "subject": "civil",
-                 "selected_option": "b", "is_correct": True},
+                 "selected_option": "c", "is_correct": True},
                 {"question_id": 40, "subject": "civil",
                  "selected_option": "c", "is_correct": True},
             ],
