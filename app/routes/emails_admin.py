@@ -4,7 +4,7 @@ Os exemplos usam dados fictícios; nada é gravado no banco. O teste vai
 para o email que o admin escolher (padrão: o da conta dele).
 """
 import logging
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from flask import Blueprint, jsonify, request
@@ -17,6 +17,8 @@ from app.extensions import limiter
 from app.routes.admin import exigir_admin
 from app.validators import email_valido
 
+BRASILIA = timezone(timedelta(hours=-3))
+
 emails_admin_bp = Blueprint("emails_admin", __name__)
 logger = logging.getLogger(__name__)
 
@@ -26,7 +28,7 @@ def _site(caminho=""):
 
 
 def _codigo(admin):
-    return emails.codigo_de_cadastro(admin.nome, "482915", 15)
+    return emails.codigo_de_cadastro(admin.nome, "482915", 15, admin.email)
 
 
 def _senha(admin):
@@ -155,7 +157,10 @@ def enviar_teste(modelo_id):
     if not email_configurado():
         return jsonify({"erro": "O envio de emails não está configurado no servidor."}), 503
     email = modelo[2](admin)
-    email.assunto = f"[Teste] {email.assunto}"
+    # Hora no fim do assunto: o Gmail junta numa conversa só emails com o
+    # mesmo assunto, e o teste se misturaria com o email de verdade.
+    hora = datetime.now(timezone.utc).astimezone(BRASILIA).strftime("%H:%M:%S")
+    email.assunto = f"[Teste] {email.assunto} · {hora}"
     try:
         enviar(para, email)
     except (OSError, RuntimeError):

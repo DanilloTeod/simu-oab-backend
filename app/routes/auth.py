@@ -116,7 +116,7 @@ def _novo_codigo(pendente):
 
 def _enviar_codigo_cadastro(email, nome, codigo):
     minutos = int(CODIGO_CADASTRO_VALIDADE.total_seconds() // 60)
-    enviar(email, emails.codigo_de_cadastro(nome, codigo, minutos))
+    enviar(email, emails.codigo_de_cadastro(nome, codigo, minutos, email))
 
 
 def _registrar_falha_envio_codigo():

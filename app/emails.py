@@ -3,6 +3,8 @@
 Cada função devolve um EmailPronto (assunto, texto puro, HTML e imagens);
 quem envia é app.email.enviar().
 """
+from urllib.parse import urlencode
+
 from app import email_layout as ui
 
 # Quem assina os emails enviados aos alunos.
@@ -41,23 +43,45 @@ def redefinicao_de_senha(reset_url):
     )
 
 
-def codigo_de_cadastro(nome, codigo, minutos):
+def link_de_confirmacao(email, codigo):
+    """Abre a tela de confirmação com o código já preenchido.
+
+    Os dados vão depois do # (fragmento): o navegador não manda essa parte
+    para nenhum servidor, então não aparecem em logs nem em estatísticas.
+    O site só preenche o campo; a pessoa ainda toca em "Confirmar".
+    """
+    site = ui.url_do_site()
+    if not site:
+        return None
+    return f"{site}/cadastro#{urlencode({'email': email, 'codigo': codigo})}"
+
+
+def codigo_de_cadastro(nome, codigo, minutos, email=None):
     primeiro = _primeiro_nome(nome)
+    link = link_de_confirmacao(email, codigo) if email else None
     texto = (
         f"Olá, {primeiro}!\n\n"
         f"Seu código para confirmar a conta no Simulado OAB é: {codigo}\n\n"
-        f"Ele vale por {minutos} minutos. "
+        + (f"Ou abra este link para preencher o código: {link}\n\n" if link else "")
+        + f"Ele vale por {minutos} minutos. "
         "Se você não pediu este cadastro, ignore este email."
     )
-    conteudo = (
-        ui.titulo(f"Olá, {primeiro}!")
-        + ui.paragrafo("Falta só um passo para criar sua conta. Digite este código no site:")
-        + ui.codigo_destaque(codigo)
-        + ui.paragrafo(
-            f"Ele vale por {minutos} minutos. Se você não pediu este cadastro, "
-            "ignore este email.",
-            cor=ui.TEXTO_SUAVE, tamanho=14, margem="0",
+    conteudo = ui.titulo(f"Olá, {primeiro}!")
+    if link:
+        conteudo += (
+            ui.paragrafo("Falta só um passo para criar sua conta. Toque no botão para confirmar:")
+            + ui.botao(link, "Confirmar minha conta")
+            + ui.paragrafo(
+                "Ou copie o código e cole no site (toque e segure para copiar):",
+                cor=ui.TEXTO_SUAVE, tamanho=14, margem="0 0 8px",
+            )
         )
+    else:
+        conteudo += ui.paragrafo("Falta só um passo para criar sua conta. Digite este código no site:")
+    conteudo += ui.codigo_destaque(codigo) + ui.paragrafo(
+        f"Ele vale por {minutos} minutos. Se você não pediu este cadastro, "
+        "ignore este email.",
+        cor=ui.TEXTO_SUAVE, tamanho=14, margem="0",
     )
     return ui.montar(
         f"Seu código de confirmação: {codigo}", conteudo, texto,

@@ -107,12 +107,16 @@ def link_extenso(url):
 
 
 def codigo_destaque(codigo):
+    """Código num bloco só (sem espaços entre os números: o espaçamento é
+    visual), e user-select:all para um toque selecionar o código inteiro
+    nos apps que respeitam isso."""
     return (
         '<table role="presentation" cellpadding="0" cellspacing="0" border="0" '
         'style="margin:4px 0 20px;"><tr>'
         f'<td style="background:#eff6ff;border:1px solid #bfdbfe;border-radius:12px;'
         f'padding:14px 22px;font-family:Menlo,Consolas,monospace;font-size:32px;'
-        f'font-weight:700;letter-spacing:8px;color:{AZUL_ESCURO};">{escape(codigo)}</td>'
+        f'font-weight:700;letter-spacing:8px;color:{AZUL_ESCURO};'
+        f'-webkit-user-select:all;user-select:all;">{escape(codigo)}</td>'
         '</tr></table>'
     )
 
