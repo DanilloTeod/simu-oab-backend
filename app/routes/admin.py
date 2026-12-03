@@ -145,6 +145,16 @@ def email_inicial_admin(email):
     return email.strip().lower() in emails
 
 
+def email_reservado_para_painel(email):
+    """Email que dá acesso ao painel só por estar no servidor (ADMIN_EMAILS/OWNER_EMAILS)."""
+    return email_inicial_admin(email) or email.strip().lower() in emails_owner()
+
+
+ERRO_EMAIL_RESERVADO = (
+    "Este email dá acesso ao painel pelo servidor. Só os owners podem usá-lo."
+)
+
+
 def estudante_atual():
     identidade = get_jwt_identity()
     try:
@@ -368,6 +378,8 @@ def criar_usuario_admin():
         return jsonify({"erro": erro_senha}), 400
     if Estudante.query.filter_by(email=email).first():
         return jsonify({"erro": "Este email já está cadastrado."}), 409
+    if email_reservado_para_painel(email) and not eh_owner(ator):
+        return jsonify({"erro": ERRO_EMAIL_RESERVADO}), 403
 
     estudante = Estudante(
         nome=nome,
@@ -561,6 +573,14 @@ def editar_usuario_admin(estudante_id):
         ).first()
         if duplicado:
             return jsonify({"erro": "Este email já está cadastrado."}), 409
+        if (
+            email != estudante.email
+            and email_reservado_para_painel(email)
+            and not eh_owner(ator)
+        ):
+            # Sem isto, um cargo com "Alunos" daria a uma conta comum o email
+            # de um owner ainda sem cadastro e ela viraria owner.
+            return jsonify({"erro": ERRO_EMAIL_RESERVADO}), 403
         estudante.email = email
 
     if "senha" in dados:
