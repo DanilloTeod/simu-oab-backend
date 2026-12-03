@@ -253,3 +253,30 @@ class ComunicadoEnvio(db.Model):
     tentado_em = db.Column(db.DateTime(timezone=True), nullable=True)
     enviado_em = db.Column(db.DateTime(timezone=True), nullable=True, index=True)
     erro = db.Column(db.String(200), nullable=True)
+
+
+class Novidade(db.Model):
+    """Atualização do site mostrada aos alunos na página /novidades.
+
+    Escrita à mão pelo admin. Rascunho (publicada = False) só aparece no admin.
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    data = db.Column(db.Date, nullable=False, index=True)
+    tipo = db.Column(db.String(20), nullable=False, default="novo")
+    titulo = db.Column(db.String(120), nullable=False)
+    texto = db.Column(db.Text, nullable=False)
+    itens = db.Column(db.JSON, nullable=False, default=list)
+    link_to = db.Column(db.String(200), nullable=True)
+    link_label = db.Column(db.String(60), nullable=True)
+    publicada = db.Column(db.Boolean, nullable=False, default=True)
+    criado_em = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    atualizado_em = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+    atualizado_por = db.Column(db.Integer, db.ForeignKey('estudante.id', ondelete='SET NULL'), nullable=True)
