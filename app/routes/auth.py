@@ -26,6 +26,7 @@ from app.models import CadastroPendente, Estudante
 from app.temas import temas_extras_do_estudante
 from app.validators import EMAIL_PATTERN, email_valido, erro_de_senha
 from flask_limiter.util import get_remote_address
+from app.permissoes import emails_owner, tem_acesso_ao_painel
 
 
 auth_bp = Blueprint("auth", __name__)
@@ -68,7 +69,7 @@ def email_configurado_como_admin(email):
         item.strip().lower()
         for item in os.getenv("ADMIN_EMAILS", "").split(",")
         if item.strip()
-    }
+    } | emails_owner()
     return email.strip().lower() in emails_admin
 
 
@@ -270,7 +271,7 @@ def confirmar_cadastro():
             "id": estudante.id,
             "nome": estudante.nome,
         },
-        "is_admin": estudante.is_admin,
+        "is_admin": tem_acesso_ao_painel(estudante),
         "can_use_personal_theme": estudante_pode_usar_tema_pessoal(estudante),
         "extra_themes": temas_extras_do_estudante(estudante),
     }), 201
@@ -366,7 +367,7 @@ def login():
             "id": estudante.id,
             "nome": estudante.nome,
         },
-        "is_admin": estudante.is_admin,
+        "is_admin": tem_acesso_ao_painel(estudante),
         "can_use_personal_theme": estudante_pode_usar_tema_pessoal(estudante),
         "extra_themes": temas_extras_do_estudante(estudante),
     }), 200
@@ -407,7 +408,7 @@ def perfil():
         "id": estudante.id,
         "nome": estudante.nome,
         "email": estudante.email,
-        "is_admin": estudante.is_admin,
+        "is_admin": tem_acesso_ao_painel(estudante),
         "can_use_personal_theme": estudante_pode_usar_tema_pessoal(estudante),
         "extra_themes": temas_extras_do_estudante(estudante),
         "aceita_avisos": estudante.aceita_avisos,
@@ -587,7 +588,7 @@ def editar_perfil():
             "id": estudante.id,
             "nome": estudante.nome,
             "email": estudante.email,
-            "is_admin": estudante.is_admin,
+            "is_admin": tem_acesso_ao_painel(estudante),
             "aceita_avisos": estudante.aceita_avisos,
         },
         "token": create_access_token(
@@ -649,7 +650,7 @@ def _resposta_de_login(estudante):
             "id": estudante.id,
             "nome": estudante.nome,
         },
-        "is_admin": estudante.is_admin,
+        "is_admin": tem_acesso_ao_painel(estudante),
         "can_use_personal_theme": estudante_pode_usar_tema_pessoal(estudante),
         "extra_themes": temas_extras_do_estudante(estudante),
     }

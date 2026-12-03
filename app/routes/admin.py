@@ -8,9 +8,20 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.date_utils import isoformat_utc
-from app.models import Apoiador, Estudante, Presenca, RespostaRevisao, ResultadoSimulado
+from app.models import Apoiador, Cargo, Estudante, Presenca, RespostaRevisao, ResultadoSimulado
 from app.idempotencia import apagar_envios
 from app.temas import TEMAS_EXTRAS, normalizar_temas
+from app.permissoes import (
+    acesso,
+    areas_do_estudante,
+    eh_owner,
+    emails_owner,
+    exigir_acesso,
+    exigir_owner,
+    papel,
+    pode_gerenciar_conta,
+    tem_acesso_ao_painel,
+)
 from app.validators import email_valido, erro_de_senha
 from app.extensions import limiter
 
@@ -103,6 +114,7 @@ def excluir_conta(estudante, apagar_simulados, guardar_identificacao=False):
     estudante.email = f"excluida-{estudante.id}@invalid.invalid"
     estudante.google_sub = None
     estudante.is_admin = False
+    estudante.cargo_id = None
     estudante.is_deleted = True
     estudante.temas_extras = None
     estudante.set_senha(secrets.token_urlsafe(32))
@@ -110,6 +122,8 @@ def excluir_conta(estudante, apagar_simulados, guardar_identificacao=False):
 
 def conta_protegida(estudante):
     """Motivo para não excluir a conta, ou None se puder excluir."""
+    if eh_owner(estudante) and estudante.email.strip().lower() in emails_owner():
+        return "Contas de owner não podem ser excluídas."
     if email_inicial_admin(estudante.email):
         return "Remova este email de ADMIN_EMAILS antes de excluir a conta."
     if estudante.is_admin:
@@ -139,15 +153,17 @@ def estudante_atual():
         return None
 
 
-def exigir_admin():
-    estudante = estudante_atual()
-    if not estudante:
-        return None, (jsonify({"erro": "Estudante não encontrado."}), 404)
+def exigir_admin(area=None):
+    """Atalho para app.permissoes.exigir_acesso (área do painel opcional)."""
+    return exigir_acesso(area)
 
-    if estudante.is_deleted or not estudante.is_admin:
-        return None, (jsonify({"erro": "Acesso restrito a administradores."}), 403)
 
-    return estudante, None
+def _sem_permissao_para(ator, alvo):
+    if pode_gerenciar_conta(ator, alvo):
+        return None
+    return jsonify({
+        "erro": "Só os owners podem mexer em contas com acesso ao painel."
+    }), 403
 
 
 @admin_bp.route("/api/presenca", methods=["POST"])
@@ -202,9 +218,11 @@ def registrar_presenca():
 @admin_bp.route("/api/admin/dashboard", methods=["GET"])
 @jwt_required()
 def dashboard_admin():
-    _, erro = exigir_admin()
+    ator, erro = exigir_admin()
     if erro:
         return erro
+    areas = set(areas_do_estudante(ator))
+    ve_alunos = "alunos" in areas
 
     agora = datetime.now(timezone.utc)
     limite_online = agora - ONLINE_WINDOW
@@ -246,31 +264,55 @@ def dashboard_admin():
             "submitted_at": isoformat_utc(simulado.data_envio),
         })
 
-    return jsonify({
-        "summary": {
+    def aluno(estudante):
+        if not ve_alunos:
+            # A aba Emails só precisa disto para escolher destinatários.
+            return {
+                "id": estudante.id,
+                "name": estudante.nome,
+                "email": estudante.email,
+                "accepts_notices": estudante.aceita_avisos,
+            }
+        return {
+            "id": estudante.id,
+            "name": estudante.nome,
+            "email": estudante.email,
+            "is_admin": tem_acesso_ao_painel(estudante),
+            "role": papel(estudante),
+            "online": estudante.id in presencas_por_estudante,
+            "extra_themes": normalizar_temas(estudante.temas_extras),
+            "accepts_notices": estudante.aceita_avisos,
+            "last_access": isoformat_utc(estudante.last_activity_at),
+            "simulations": simulados_por_estudante.get(estudante.id, []),
+        }
+
+    resposta = {"access": acesso(ator)}
+    if "visao_geral" in areas:
+        resposta["summary"] = {
             "total_students": len(estudantes),
             "total_simulations": len(simulados),
             "online_students": len(presencas_por_estudante),
             "online_anonymous": anonimos_online,
             "online_total": len(presencas_por_estudante) + anonimos_online,
             "online_window_seconds": int(ONLINE_WINDOW.total_seconds()),
-        },
-        "online_users": [
+        }
+        resposta["online_users"] = [
             {
                 "id": estudante.id,
                 "name": estudante.nome,
                 "email": estudante.email,
-                "is_admin": estudante.is_admin,
+                "is_admin": tem_acesso_ao_painel(estudante),
                 "last_activity": isoformat_utc(
                     presencas_por_estudante[estudante.id]
                 ),
             }
             for estudante in estudantes
             if estudante.id in presencas_por_estudante
-        ],
+        ]
+    if "excluidas" in areas:
         # Todas as contas excluídas, com os simulados mantidos. O nome e o
         # email antigos só existem nas excluídas pelo admin com "manter".
-        "deleted_students": [
+        resposta["deleted_students"] = [
             {
                 "id": estudante.id,
                 "name": estudante.nome,
@@ -284,28 +326,16 @@ def dashboard_admin():
                 .order_by(Estudante.id.asc())
                 .all()
             )
-        ],
-        "students": [
-            {
-                "id": estudante.id,
-                "name": estudante.nome,
-                "email": estudante.email,
-                "is_admin": estudante.is_admin,
-                "online": estudante.id in presencas_por_estudante,
-                "extra_themes": normalizar_temas(estudante.temas_extras),
-                "accepts_notices": estudante.aceita_avisos,
-                "last_access": isoformat_utc(estudante.last_activity_at),
-                "simulations": simulados_por_estudante.get(estudante.id, []),
-            }
-            for estudante in estudantes
-        ],
-    }), 200
+        ]
+    if ve_alunos or "emails" in areas:
+        resposta["students"] = [aluno(estudante) for estudante in estudantes]
+    return jsonify(resposta), 200
 
 
 @admin_bp.route("/api/admin/users", methods=["POST"])
 @jwt_required()
 def criar_usuario_admin():
-    _, erro = exigir_admin()
+    ator, erro = exigir_admin("nova_conta")
     if erro:
         return erro
 
@@ -324,6 +354,10 @@ def criar_usuario_admin():
         return jsonify({"erro": "Preencha nome, email e senha."}), 400
     if not isinstance(is_admin, bool):
         return jsonify({"erro": "A permissão de administrador é inválida."}), 400
+    if is_admin and not eh_owner(ator):
+        return jsonify({
+            "erro": "Só os owners podem criar contas de administrador."
+        }), 403
 
     nome = nome.strip()
     email = email.strip().lower()
@@ -362,28 +396,44 @@ def criar_usuario_admin():
 @admin_bp.route("/api/admin/users/<int:estudante_id>/role", methods=["PATCH"])
 @jwt_required()
 def atualizar_permissao_usuario(estudante_id):
-    _, erro = exigir_admin()
+    ator, erro = exigir_owner()
     if erro:
         return erro
 
     dados = request.get_json(silent=True)
-    if not isinstance(dados, dict) or not isinstance(dados.get("is_admin"), bool):
+    if not isinstance(dados, dict):
+        dados = {}
+    # {"cargo": "aluno" | "admin" | <id do cargo>}; {"is_admin": bool} ainda vale.
+    escolha = dados.get("cargo")
+    if escolha is None and isinstance(dados.get("is_admin"), bool):
+        escolha = "admin" if dados["is_admin"] else "aluno"
+    cargo = None
+    if isinstance(escolha, bool) or not (
+        escolha in ("aluno", "admin") or isinstance(escolha, int)
+    ):
         return jsonify({
-            "erro": "Informe is_admin como true ou false."
+            "erro": "Escolha aluno, admin ou o id de um cargo."
         }), 400
+    if isinstance(escolha, int):
+        cargo = db.session.get(Cargo, escolha)
+        if cargo is None:
+            return jsonify({"erro": "Cargo não encontrado."}), 404
 
     estudante = db.session.get(Estudante, estudante_id)
     if not estudante or estudante.is_deleted:
         return jsonify({"erro": "Conta não encontrada."}), 404
 
-    nova_permissao = dados["is_admin"]
-    if estudante.is_admin and not nova_permissao and email_inicial_admin(
-        estudante.email
-    ):
+    if estudante.email.strip().lower() in emails_owner():
+        return jsonify({
+            "erro": "Owners são definidos no servidor (OWNER_EMAILS) e não mudam de cargo."
+        }), 409
+
+    deixa_de_ser_admin = estudante.is_admin and escolha != "admin"
+    if deixa_de_ser_admin and email_inicial_admin(estudante.email):
         return jsonify({
             "erro": "Remova este email de ADMIN_EMAILS antes de retirar a permissão."
         }), 409
-    if estudante.is_admin and not nova_permissao:
+    if deixa_de_ser_admin:
         total_administradores = Estudante.query.filter(
             Estudante.is_admin.is_(True),
             Estudante.is_deleted.is_(False),
@@ -393,18 +443,20 @@ def atualizar_permissao_usuario(estudante_id):
                 "erro": "Não é possível remover o último administrador."
             }), 409
 
-    estudante.is_admin = nova_permissao
+    estudante.is_admin = escolha == "admin"
+    estudante.cargo_id = cargo.id if cargo else None
     db.session.commit()
     return jsonify({
-        "mensagem": "Permissão atualizada.",
-        "is_admin": estudante.is_admin,
+        "mensagem": "Cargo atualizado.",
+        "is_admin": tem_acesso_ao_painel(estudante),
+        "role": papel(estudante),
     }), 200
 
 
 @admin_bp.route("/api/admin/users/<int:estudante_id>", methods=["DELETE"])
 @jwt_required()
 def excluir_usuario_admin(estudante_id):
-    administrador, erro = exigir_admin()
+    administrador, erro = exigir_admin("excluir_contas")
     if erro:
         return erro
 
@@ -423,6 +475,9 @@ def excluir_usuario_admin(estudante_id):
     if not estudante or estudante.is_deleted:
         return jsonify({"erro": "Conta não encontrada."}), 404
 
+    proibido = _sem_permissao_para(administrador, estudante)
+    if proibido:
+        return proibido
     motivo = conta_protegida(estudante)
     if motivo:
         return jsonify({"erro": motivo}), 409
@@ -448,13 +503,16 @@ def excluir_usuario_admin(estudante_id):
 @jwt_required()
 def apagar_historico_usuario(estudante_id):
     """Apaga todo o histórico de simulados e questões, mantendo a conta."""
-    _, erro = exigir_admin()
+    ator, erro = exigir_admin("alunos")
     if erro:
         return erro
 
     estudante = db.session.get(Estudante, estudante_id)
     if not estudante:
         return jsonify({"erro": "Conta não encontrada."}), 404
+    proibido = _sem_permissao_para(ator, estudante)
+    if proibido:
+        return proibido
 
     simulados, revisoes = apagar_historico(estudante.id)
     db.session.commit()
@@ -469,7 +527,7 @@ def apagar_historico_usuario(estudante_id):
 @admin_bp.route("/api/admin/users/<int:estudante_id>", methods=["PATCH"])
 @jwt_required()
 def editar_usuario_admin(estudante_id):
-    _, erro = exigir_admin()
+    ator, erro = exigir_admin("alunos")
     if erro:
         return erro
 
@@ -482,6 +540,9 @@ def editar_usuario_admin(estudante_id):
     estudante = db.session.get(Estudante, estudante_id)
     if not estudante or estudante.is_deleted:
         return jsonify({"erro": "Conta não encontrada."}), 404
+    proibido = _sem_permissao_para(ator, estudante)
+    if proibido:
+        return proibido
 
     if "nome" in dados:
         nome = dados["nome"]
@@ -529,7 +590,7 @@ def editar_usuario_admin(estudante_id):
 @admin_bp.route("/api/admin/users/<int:estudante_id>/themes", methods=["PUT"])
 @jwt_required()
 def atualizar_temas_usuario(estudante_id):
-    _, erro = exigir_admin()
+    _, erro = exigir_admin("alunos")
     if erro:
         return erro
 

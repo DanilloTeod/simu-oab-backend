@@ -129,7 +129,7 @@ def informar_apoio():
 @apoiadores_bp.route("/api/admin/apoiadores", methods=["GET"])
 @jwt_required()
 def listar_apoiadores():
-    _, erro = exigir_admin()
+    _, erro = exigir_admin("apoiadores")
     if erro:
         return erro
     apoiadores = (
@@ -151,7 +151,7 @@ def listar_apoiadores():
 @limiter.limit("30 per minute")
 @jwt_required()
 def agradecer_apoiador(apoiador_id):
-    admin, erro = exigir_admin()
+    admin, erro = exigir_admin("apoiadores")
     if erro:
         return erro
     apoiador = db.session.get(Apoiador, apoiador_id)
@@ -179,7 +179,7 @@ def agradecer_apoiador(apoiador_id):
 @apoiadores_bp.route("/api/admin/apoiadores/<int:apoiador_id>", methods=["DELETE"])
 @jwt_required()
 def remover_apoiador(apoiador_id):
-    _, erro = exigir_admin()
+    _, erro = exigir_admin("apoiadores")
     if erro:
         return erro
     apoiador = db.session.get(Apoiador, apoiador_id)
@@ -194,7 +194,7 @@ def remover_apoiador(apoiador_id):
 @jwt_required()
 def previa_do_agradecimento():
     """O email de agradecimento como o apoiador vai ver (para o painel admin)."""
-    _, erro = exigir_admin()
+    _, erro = exigir_admin("apoiadores")
     if erro:
         return erro
     nome = _texto(request.args.get("nome"), MAX_NOME) or "Maria Silva"

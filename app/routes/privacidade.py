@@ -15,6 +15,7 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from app.date_utils import isoformat_utc
 from app.extensions import db, limiter
 from app.models import Apoiador, Estudante, RespostaRevisao, ResultadoSimulado
+from app.permissoes import tem_acesso_ao_painel
 from app.routes.admin import conta_protegida, excluir_conta
 
 
@@ -65,7 +66,7 @@ def exportar_dados():
             "id": estudante.id,
             "nome": estudante.nome,
             "email": estudante.email,
-            "administrador": estudante.is_admin,
+            "administrador": tem_acesso_ao_painel(estudante),
             "login_google_vinculado": bool(estudante.google_sub),
             "temas_extras": estudante.temas_extras or [],
             "receber_avisos_por_email": estudante.aceita_avisos,

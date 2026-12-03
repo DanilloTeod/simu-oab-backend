@@ -104,7 +104,7 @@ def _modelo(modelo_id):
 @emails_admin_bp.route("/api/admin/emails", methods=["GET"])
 @jwt_required()
 def listar_modelos():
-    admin, erro = exigir_admin()
+    admin, erro = exigir_admin("emails")
     if erro:
         return erro
     return jsonify({
@@ -120,7 +120,7 @@ def listar_modelos():
 @emails_admin_bp.route("/api/admin/emails/<modelo_id>/previa", methods=["GET"])
 @jwt_required()
 def previa_do_modelo(modelo_id):
-    admin, erro = exigir_admin()
+    admin, erro = exigir_admin("emails")
     if erro:
         return erro
     modelo = _modelo(modelo_id)
@@ -141,7 +141,7 @@ def previa_do_modelo(modelo_id):
 @limiter.limit("50 per day")
 @jwt_required()
 def enviar_teste(modelo_id):
-    admin, erro = exigir_admin()
+    admin, erro = exigir_admin("emails")
     if erro:
         return erro
     modelo = _modelo(modelo_id)

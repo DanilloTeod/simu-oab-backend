@@ -329,14 +329,29 @@ O frontend usa a edição e os identificadores das respostas para carregar os en
 
 ### Rotas administrativas
 
-Todas as rotas abaixo exigem `Authorization: Bearer <jwt>` de um administrador. O painel frontend oferece formulários para criar contas e ações para conceder/remover permissões e excluir contas.
+Todas as rotas abaixo exigem `Authorization: Bearer <jwt>` de alguém com acesso à área correspondente do painel (ver **Cargos e permissões** abaixo). O painel frontend oferece formulários para criar contas e ações para dar cargos e excluir contas.
+
+#### Cargos e permissões
+
+- **Owner**: acesso a tudo e à aba Cargos. São as contas cujos emails estão em `OWNER_EMAILS` (separados por vírgula). Sem essa variável, os emails de `ADMIN_EMAILS` são os owners; sem nenhuma das duas, todo administrador é owner (comportamento antigo). Owners viram administradores sozinhos, não mudam de cargo e não podem ser excluídos pelo painel.
+- **Administrador** (`estudante.is_admin`): todas as áreas, menos Cargos.
+- **Cargo** (`estudante.cargo_id`, tabela `cargo`): só as áreas marcadas. Áreas: `visao_geral`, `alunos` (ver/editar alunos, temas, apagar histórico), `excluir_contas`, `nova_conta`, `excluidas`, `apoio`, `apoiadores`, `emails`, `novidades`.
+
+Só owners dão cargos, criam contas de administrador e mexem (editar, excluir, apagar histórico) em contas que têm acesso ao painel. O login e o perfil devolvem `is_admin: true` para quem tem acesso a pelo menos uma área; o painel (`GET /api/admin/dashboard`) devolve `access: {owner, areas}` e só as partes liberadas (`summary`/`online_users` com `visao_geral`, `deleted_students` com `excluidas`, `students` com `alunos`; com só `emails`, a lista vem resumida para escolher destinatários).
+
+| Método e rota | Ação |
+| --- | --- |
+| `GET /api/admin/cargos` | Só owners. `areas` (id, nome, descrição), `cargos` (id, nome, permissoes, membros), `owners` e `administradores`. |
+| `POST /api/admin/cargos` | Só owners. Cria com `nome` (até 60, sem repetir) e `permissoes` (lista de áreas). |
+| `PATCH /api/admin/cargos/<id>` | Só owners. Muda `nome` e/ou `permissoes`. |
+| `DELETE /api/admin/cargos/<id>` | Só owners. Apaga o cargo; quem tinha volta a ser aluno (`membros_afetados`). |
 
 | Método e rota | Ação |
 | --- | --- |
 | `GET /api/admin/dashboard` | Retorna resumo, contas com `last_access`, simulados e contas autenticadas com atividade nos últimos dois minutos (`online_users`). |
 | `POST /api/admin/users` | Cria uma conta com `nome`, `email`, `senha` (mínimo oito caracteres) e `is_admin` opcional. |
 | `PATCH /api/admin/users/<id>` | Atualiza nome, email e/ou senha da conta. |
-| `PATCH /api/admin/users/<id>/role` | Recebe `{"is_admin": true}` ou `false` para alterar a permissão. |
+| `PATCH /api/admin/users/<id>/role` | Só owners. Recebe `{"cargo": "aluno" \| "admin" \| <id do cargo>}` (`{"is_admin": true/false}` ainda vale). Devolve `role` (`tipo`: `owner`, `admin`, `cargo` ou `aluno`). |
 | `DELETE /api/admin/users/<id>` | `?simulados=manter` (padrão) ou `apagar`. Troca o nome por `userdeleted<id>`, tira email e senha, revoga os tokens e desassocia presenças. Com `manter`, os simulados continuam e o nome e o email antigos ficam guardados em `nome_original`/`email_original`, visíveis só em `deleted_students` do painel (`original_name`, `original_email`). Com `apagar`, nada que identifique a pessoa é guardado. |
 | `GET /api/admin/apoio` | Configuração completa do apoio via Pix, como o público vê (`publico`) e uma prévia mesmo desligado (`previa`). |
 | `PUT /api/admin/apoio` | Salva a configuração: `ativo`, `tipo_chave` (`cpf`, `cnpj`, `email`, `telefone`, `aleatoria`), `chave` (validada e normalizada; CPF/CNPJ com dígito verificador), `nome_recebedor` (até 25), `cidade` (até 15), `descricao_pix`, `valores` (até 8, de R$ 1 a R$ 9.999,99), `titulo`, `mensagem`, `texto_botao` e `locais` (`inicio`, `rodape`, `menu`). Mudar chave, nome, cidade ou ligar/desligar manda um email de aviso ao suporte. |
@@ -403,6 +418,8 @@ O frontend visível envia um heartbeat a cada 30 segundos, ao abrir a página e 
    import os
    os.environ["JWT_SECRET_KEY"] = "gere-uma-chave-secreta-forte"
    os.environ["ADMIN_EMAILS"] = "seu-email-de-admin@example.com"
+   # Opcional: owners (aba Cargos). Sem ela, os emails de ADMIN_EMAILS são os owners.
+   os.environ["OWNER_EMAILS"] = "seu-email-de-admin@example.com,outro-owner@example.com"
    os.environ["DATABASE_URL"] = "sqlite:////home/SEU_USUARIO/simu-oab-backend/instance/banco_dados.db"
    os.environ["FRONTEND_ORIGINS"] = "https://simu-oab.vercel.app"
 

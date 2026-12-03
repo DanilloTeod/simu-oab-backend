@@ -138,7 +138,7 @@ def listar_novidades():
 @novidades_bp.route("/api/admin/novidades", methods=["GET"])
 @jwt_required()
 def listar_novidades_admin():
-    _, erro = exigir_admin()
+    _, erro = exigir_admin("novidades")
     if erro:
         return erro
     semear_novidades_iniciais()
@@ -151,7 +151,7 @@ def listar_novidades_admin():
 @limiter.limit("30 per minute")
 @jwt_required()
 def criar_novidade():
-    admin, erro = exigir_admin()
+    admin, erro = exigir_admin("novidades")
     if erro:
         return erro
     try:
@@ -168,7 +168,7 @@ def criar_novidade():
 @limiter.limit("30 per minute")
 @jwt_required()
 def editar_novidade(novidade_id):
-    admin, erro = exigir_admin()
+    admin, erro = exigir_admin("novidades")
     if erro:
         return erro
     novidade = db.session.get(Novidade, novidade_id)
@@ -190,7 +190,7 @@ def editar_novidade(novidade_id):
 @limiter.limit("30 per minute")
 @jwt_required()
 def apagar_novidade(novidade_id):
-    _, erro = exigir_admin()
+    _, erro = exigir_admin("novidades")
     if erro:
         return erro
     novidade = db.session.get(Novidade, novidade_id)
