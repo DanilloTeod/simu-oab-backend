@@ -55,6 +55,11 @@ AREAS = [
         "id": "emails",
         "nome": "Emails",
         "descricao": "Modelos de email e escrever emails para os alunos.",
+    },,
+    {
+        "id": "novidades",
+        "nome": "Novidades",
+        "descricao": "Publicar e editar as novidades do site.",
     },
 ]
 IDS_AREAS = [area["id"] for area in AREAS]

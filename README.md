@@ -335,7 +335,7 @@ Todas as rotas abaixo exigem `Authorization: Bearer <jwt>` de alguém com acesso
 
 - **Owner**: acesso a tudo e à aba Cargos. São as contas cujos emails estão em `OWNER_EMAILS` (separados por vírgula). Sem essa variável, os emails de `ADMIN_EMAILS` são os owners; sem nenhuma das duas, todo administrador é owner (comportamento antigo). Owners viram administradores sozinhos, não mudam de cargo e não podem ser excluídos pelo painel.
 - **Administrador** (`estudante.is_admin`): todas as áreas, menos Cargos.
-- **Cargo** (`estudante.cargo_id`, tabela `cargo`): só as áreas marcadas. Áreas: `visao_geral`, `alunos` (ver/editar alunos, temas, apagar histórico), `excluir_contas`, `nova_conta`, `excluidas`, `apoio`, `apoiadores`, `emails`.
+- **Cargo** (`estudante.cargo_id`, tabela `cargo`): só as áreas marcadas. Áreas: `visao_geral`, `alunos` (ver/editar alunos, temas, apagar histórico), `excluir_contas`, `nova_conta`, `excluidas`, `apoio`, `apoiadores`, `emails`, `novidades`.
 
 Só owners dão cargos, criam contas de administrador e mexem (editar, excluir, apagar histórico) em contas que têm acesso ao painel. O login e o perfil devolvem `is_admin: true` para quem tem acesso a pelo menos uma área; o painel (`GET /api/admin/dashboard`) devolve `access: {owner, areas}` e só as partes liberadas (`summary`/`online_users` com `visao_geral`, `deleted_students` com `excluidas`, `students` com `alunos`; com só `emails`, a lista vem resumida para escolher destinatários).
 
