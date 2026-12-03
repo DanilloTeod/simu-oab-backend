@@ -3,6 +3,7 @@ from datetime import date, datetime, timezone
 
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import jwt_required
+from sqlalchemy.exc import IntegrityError
 
 from app.date_utils import isoformat_utc
 from app.extensions import db, limiter
@@ -29,7 +30,11 @@ def semear_novidades_iniciais():
         for dados in reversed(NOVIDADES_INICIAIS):
             db.session.add(Novidade(**validar(dados)))
     db.session.add(Configuracao(chave=CHAVE_SEMEADA, valor={"feito": True}))
-    db.session.commit()
+    try:
+        db.session.commit()
+    except IntegrityError:
+        # Duas requisições ao mesmo tempo na primeira vez: a outra já semeou.
+        db.session.rollback()
 
 
 def _texto(dados, campo, maximo, obrigatorio=True, minimo=1):

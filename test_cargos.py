@@ -161,3 +161,28 @@ def test_editar_e_excluir_cargo(client, app):
     assert client.get(
         "/api/admin/dashboard", headers=_auth(app, aluna),
     ).status_code == 403
+
+
+def test_so_owner_usa_email_de_owner_ainda_sem_conta(client, app, monkeypatch):
+    # O email de um owner que ainda não se cadastrou não pode ir para outra conta
+    # pelas mãos de um cargo: a conta viraria owner.
+    monkeypatch.setenv("OWNER_EMAILS", "admin@example.com, novo-owner@example.com")
+    cargo_id = _criar_cargo(client, app, "Secretaria", ["alunos", "nova_conta"])
+    secretaria = _nova_conta(app, "Secretaria", "secretaria@example.com")
+    _dar_cargo(client, app, secretaria, cargo_id)
+    cabecalhos = _auth(app, secretaria)
+    aluna = app.config["TEST_STUDENT_ID"]
+
+    resposta = client.patch(
+        f"/api/admin/users/{aluna}", headers=cabecalhos,
+        json={"email": "Novo-Owner@example.com"},
+    )
+    assert resposta.status_code == 403
+    assert client.post("/api/admin/users", headers=cabecalhos, json={
+        "nome": "Falso", "email": "novo-owner@example.com", "senha": "senha-forte-123",
+    }).status_code == 403
+    # O owner pode.
+    assert client.patch(
+        f"/api/admin/users/{aluna}", headers=_owner(app),
+        json={"email": "novo-owner@example.com"},
+    ).status_code == 200
