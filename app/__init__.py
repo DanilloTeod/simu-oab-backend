@@ -141,6 +141,7 @@ def create_app(test_config=None):
     from app.routes.emails_admin import emails_admin_bp
     from app.routes.privacidade import privacidade_bp
     from app.routes.comunicados import comunicados_bp
+    from app.routes.novidades import novidades_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(admin_bp)
@@ -152,6 +153,7 @@ def create_app(test_config=None):
     app.register_blueprint(emails_admin_bp)
     app.register_blueprint(privacidade_bp)
     app.register_blueprint(comunicados_bp)
+    app.register_blueprint(novidades_bp)
 
     @app.after_request
     def adicionar_headers_de_seguranca(resposta):
