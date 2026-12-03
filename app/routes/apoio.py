@@ -103,7 +103,7 @@ def _resposta_admin(config, linha):
 @apoio_bp.route("/api/admin/apoio", methods=["GET"])
 @jwt_required()
 def ler_apoio_admin():
-    _, erro = exigir_admin()
+    _, erro = exigir_admin("apoio")
     if erro:
         return erro
     config, linha = carregar_config()
@@ -116,7 +116,7 @@ def ler_apoio_admin():
 @limiter.limit("30 per minute")
 @jwt_required()
 def salvar_apoio_admin():
-    admin, erro = exigir_admin()
+    admin, erro = exigir_admin("apoio")
     if erro:
         return erro
     try:

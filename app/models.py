@@ -11,7 +11,10 @@ class Estudante(db.Model): # tabela estudante
 
     nome = db.Column(db.String(120), nullable=False)
     email = db.Column(db.String(150), unique=True, nullable=False)
+    # Administrador com acesso total ao painel (menos a aba Cargos, que é só
+    # dos owners). Quem tem só algumas áreas recebe um Cargo em cargo_id.
     is_admin = db.Column(db.Boolean, nullable=False, default=False)
+    cargo_id = db.Column(db.Integer, db.ForeignKey('cargo.id'), nullable=True, index=True)
     is_deleted = db.Column(db.Boolean, nullable=False, default=False)
     auth_version = db.Column(
         db.Integer,
@@ -51,6 +54,24 @@ class Estudante(db.Model): # tabela estudante
 
     def verificar_senha(self, senha_pura): # compara os hash's 
         return check_password_hash(self.senha_hash, senha_pura)
+
+class Cargo(db.Model):
+    """Cargo criado pelos owners no painel admin (aba Cargos).
+
+    `permissoes` é a lista de áreas do painel que quem tem o cargo pode
+    abrir (ids de app/permissoes.py).
+    """
+    id = db.Column(db.Integer, primary_key=True)
+    nome = db.Column(db.String(60), unique=True, nullable=False)
+    permissoes = db.Column(db.JSON, nullable=False, default=list)
+    criado_em = db.Column(
+        db.DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+    )
+
+    membros = db.relationship('Estudante', backref='cargo', lazy=True)
+
 
 class ResultadoSimulado(db.Model):
     id = db.Column(db.Integer, primary_key=True)

@@ -248,7 +248,7 @@ def _resumo(comunicado):
 @limiter.limit("60 per minute")
 @jwt_required()
 def previa():
-    admin, erro = exigir_admin()
+    admin, erro = exigir_admin("emails")
     if erro:
         return erro
     dados = request.get_json(silent=True)
@@ -277,7 +277,7 @@ def previa():
 @limiter.limit("50 per day")
 @jwt_required()
 def enviar_teste():
-    admin, erro = exigir_admin()
+    admin, erro = exigir_admin("emails")
     if erro:
         return erro
     dados = request.get_json(silent=True)
@@ -307,7 +307,7 @@ def enviar_teste():
 @comunicados_bp.route("/api/admin/comunicados", methods=["GET"])
 @jwt_required()
 def listar():
-    _, erro = exigir_admin()
+    _, erro = exigir_admin("emails")
     if erro:
         return erro
     comunicados = Comunicado.query.order_by(Comunicado.id.desc()).limit(30).all()
@@ -322,7 +322,7 @@ def listar():
 @limiter.limit("20 per day")
 @jwt_required()
 def criar():
-    admin, erro = exigir_admin()
+    admin, erro = exigir_admin("emails")
     if erro:
         return erro
     dados = request.get_json(silent=True)
@@ -394,7 +394,7 @@ def _finalizar_se_acabou(comunicado):
 @limiter.limit("60 per minute")
 @jwt_required()
 def enviar_lote(comunicado_id):
-    _, erro = exigir_admin()
+    _, erro = exigir_admin("emails")
     if erro:
         return erro
     comunicado = db.session.get(Comunicado, comunicado_id)
@@ -497,7 +497,7 @@ def enviar_lote(comunicado_id):
 @comunicados_bp.route("/api/admin/comunicados/<int:comunicado_id>/cancelar", methods=["POST"])
 @jwt_required()
 def cancelar(comunicado_id):
-    _, erro = exigir_admin()
+    _, erro = exigir_admin("emails")
     if erro:
         return erro
     comunicado = db.session.get(Comunicado, comunicado_id)

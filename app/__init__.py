@@ -141,6 +141,7 @@ def create_app(test_config=None):
     from app.routes.emails_admin import emails_admin_bp
     from app.routes.privacidade import privacidade_bp
     from app.routes.comunicados import comunicados_bp
+    from app.routes.cargos import cargos_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(admin_bp)
@@ -152,6 +153,7 @@ def create_app(test_config=None):
     app.register_blueprint(emails_admin_bp)
     app.register_blueprint(privacidade_bp)
     app.register_blueprint(comunicados_bp)
+    app.register_blueprint(cargos_bp)
 
     @app.after_request
     def adicionar_headers_de_seguranca(resposta):
@@ -280,6 +282,11 @@ def _migrar_colunas_de_contas():
             conexao.execute(text(
                 "ALTER TABLE estudante ADD COLUMN email_original VARCHAR(150)"
             ))
+        if "cargo_id" not in colunas:
+            conexao.execute(text(
+                "ALTER TABLE estudante ADD COLUMN cargo_id INTEGER "
+                "REFERENCES cargo(id)"
+            ))
         if "aceita_avisos" not in colunas:
             conexao.execute(text(
                 "ALTER TABLE estudante ADD COLUMN "
@@ -306,12 +313,13 @@ def _migrar_colunas_de_contas():
 
 def _configurar_administradores_iniciais():
     from app.models import Estudante
+    from app.permissoes import emails_owner
 
     emails = {
         email.strip().lower()
         for email in os.getenv("ADMIN_EMAILS", "").split(",")
         if email.strip()
-    }
+    } | emails_owner()
     if not emails:
         return
 
