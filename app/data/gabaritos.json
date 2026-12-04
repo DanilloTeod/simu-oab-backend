@@ -69,7 +69,7 @@
    "materia": "direitoshumanos"
   },
   "18": {
-   "correta": "c",
+   "correta": null,
    "materia": "direitoshumanos"
   },
   "19": {
@@ -193,7 +193,7 @@
    "materia": "empresarial"
   },
   "49": {
-   "correta": "d",
+   "correta": null,
    "materia": "empresarial"
   },
   "50": {
@@ -249,7 +249,7 @@
    "materia": "penal"
   },
   "63": {
-   "correta": "c",
+   "correta": null,
    "materia": "processualpenal"
   },
   "64": {
