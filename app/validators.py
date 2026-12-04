@@ -128,6 +128,14 @@ def validar_simulado(dados):
             normalizada["edition"] = edicao_resposta
         normalizadas.append(normalizada)
 
+    # Em uma prova completa, sabemos o conjunto de questões, mesmo sem resposta.
+    if not varias and total == len(gabarito):
+        acertos += sum(
+            questao["correta"] is None
+            for question_id, questao in gabarito.items()
+            if (edicao, question_id) not in vistas
+        )
+
     return {
         "edicao_prova": edicao,
         "questoes_totais": total,
