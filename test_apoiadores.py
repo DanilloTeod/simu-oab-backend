@@ -42,19 +42,23 @@ def test_aviso_grava_e_avisa_o_suporte(client, app, monkeypatch):
     assert "http://localhost:5173/admin?aba=apoio" in aviso.get_body(("html",)).get_content()
 
 
-def test_aviso_repetido_atualiza_o_mesmo_pedido_e_liga_a_conta(client, app, monkeypatch):
+def test_aviso_repetido_atualiza_so_o_pedido_da_propria_conta(client, app, monkeypatch):
     smtp_mock(monkeypatch)
     _ligar_pix(client, app)
     client.post("/api/apoio/confirmacao", json=AVISO)
+    aluno = _auth(app, "TEST_STUDENT_ID")
+    client.post("/api/apoio/confirmacao", json=AVISO, headers=aluno)
     client.post(
         "/api/apoio/confirmacao",
         json={**AVISO, "valor": 20},
-        headers=_auth(app, "TEST_STUDENT_ID"),
+        headers=aluno,
     )
     with app.app_context():
-        apoiador = Apoiador.query.one()
+        id_aluna = app.config["TEST_STUDENT_ID"]
+        apoiador = Apoiador.query.filter_by(estudante_id=id_aluna).one()
         assert apoiador.valor == 20
-        assert apoiador.estudante_id == app.config["TEST_STUDENT_ID"]
+        visitante = Apoiador.query.filter_by(estudante_id=None).one()
+        assert visitante.id != apoiador.id
 
 
 def test_aviso_valida_os_campos(client, app, monkeypatch):
@@ -141,16 +145,18 @@ def test_dados_do_aluno_incluem_e_exclusao_apaga_os_avisos(client, app, monkeypa
     aluno = _auth(app, "TEST_STUDENT_ID")
     with app.app_context():
         email = db.session.get(Estudante, app.config["TEST_STUDENT_ID"]).email
+    client.post("/api/apoio/confirmacao", json={**AVISO, "email": email, "valor": "5,00"})
     client.post("/api/apoio/confirmacao", json={**AVISO, "email": email}, headers=aluno)
 
     dados = client.get("/api/perfil/dados", headers=aluno).get_json()
+    assert len(dados["apoios_via_pix_informados"]) == 1
     assert dados["apoios_via_pix_informados"][0]["valor_informado"] == 10.5
 
     with app.app_context():
         from app.routes.admin import excluir_conta
         excluir_conta(db.session.get(Estudante, app.config["TEST_STUDENT_ID"]), apagar_simulados=True)
         db.session.commit()
-        assert Apoiador.query.count() == 0
+        assert Apoiador.query.one().estudante_id is None
 
 
 def test_todos_os_emails_levam_a_logo(client, monkeypatch):

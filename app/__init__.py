@@ -2,16 +2,13 @@
 from flask import Flask, jsonify, request
 from flask_cors import CORS
 from dotenv import load_dotenv
-from datetime import datetime, timedelta, timezone
+from datetime import timedelta
 import os
 from sqlalchemy import inspect, text
 from werkzeug.middleware.proxy_fix import ProxyFix
 from app.extensions import db, jwt, limiter
 
 load_dotenv()
-
-
-ATIVIDADE_INTERVALO_GRAVACAO = timedelta(seconds=60)
 
 
 def create_app(test_config=None):
@@ -159,6 +156,10 @@ def create_app(test_config=None):
 
     @app.after_request
     def adicionar_headers_de_seguranca(resposta):
+        if (request.headers.get("Authorization") or request.path in {
+            "/api/login", "/api/login/google", "/api/cadastro/confirmar",
+        }):
+            resposta.headers["Cache-Control"] = "no-store"
         resposta.headers.setdefault("X-Content-Type-Options", "nosniff")
         resposta.headers.setdefault("X-Frame-Options", "DENY")
         resposta.headers.setdefault(
@@ -200,44 +201,9 @@ def create_app(test_config=None):
 
     @jwt.token_in_blocklist_loader
     def token_de_conta_excluida(jwt_header, jwt_payload):
-        from app.models import Estudante
+        from app.sessions import sessao_revogada
 
-        try:
-            estudante_id = int(jwt_payload["sub"])
-        except (KeyError, TypeError, ValueError):
-            return True
-
-        estudante = db.session.get(Estudante, estudante_id)
-        try:
-            versao_token = int(jwt_payload["auth_version"])
-        except (KeyError, TypeError, ValueError):
-            return True
-
-        if (
-            estudante is None
-            or estudante.is_deleted
-            or estudante.auth_version != versao_token
-        ):
-            return True
-
-        agora = datetime.now(timezone.utc)
-        ultima_atividade = estudante.last_activity_at
-        if ultima_atividade is None:
-            return True
-        if ultima_atividade.tzinfo is None:
-            ultima_atividade = ultima_atividade.replace(tzinfo=timezone.utc)
-        if agora - ultima_atividade >= timedelta(hours=1):
-            return True
-
-        # Evita um COMMIT por requisição: grava no máximo uma vez por minuto.
-        if request.path not in {
-            "/api/presenca",
-            "/api/admin/dashboard",
-        } and agora - ultima_atividade >= ATIVIDADE_INTERVALO_GRAVACAO:
-            estudante.last_activity_at = agora
-            db.session.commit()
-
-        return False
+        return sessao_revogada(jwt_payload, request.path)
 
     return app
 

@@ -6,7 +6,7 @@ from urllib.parse import parse_qs, urlparse
 from unittest.mock import MagicMock
 
 import pytest
-from flask_jwt_extended import create_access_token
+from flask_jwt_extended import create_access_token, decode_token
 from itsdangerous import URLSafeTimedSerializer
 
 from app import create_app
@@ -17,9 +17,11 @@ from app.models import (
     Presenca,
     RespostaRevisao,
     ResultadoSimulado,
+    Sessao,
 )
 from app import email as email_app
 from app.routes import auth
+from app.sessions import iniciar_sessao
 
 
 @pytest.fixture
@@ -88,13 +90,15 @@ def client(app):
     return app.test_client()
 
 
-def token_para(app, estudante_id):
+def token_para(app, estudante_id, atividade=None):
     with app.app_context():
         estudante = db.session.get(Estudante, estudante_id)
-        return create_access_token(
-            identity=str(estudante_id),
-            additional_claims={"auth_version": estudante.auth_version},
-        )
+        token = iniciar_sessao(estudante)
+        if atividade is not None:
+            db.session.get(Sessao, decode_token(token)["sid"]).ultima_atividade = atividade
+            estudante.last_activity_at = atividade
+        db.session.commit()
+        return token
 
 
 def token_redefinicao_para(app, estudante_id):
@@ -200,16 +204,11 @@ def test_tema_pessoal_nao_e_concedido_apenas_por_nome(client, app):
 
 def test_sessao_expira_apos_uma_hora_sem_atividade(client, app):
     estudante_id = app.config["TEST_STUDENT_ID"]
-    with app.app_context():
-        estudante = db.session.get(Estudante, estudante_id)
-        estudante.last_activity_at = (
-            datetime.now(timezone.utc) - timedelta(hours=1, seconds=1)
-        )
-        db.session.commit()
+    token = token_para(app, estudante_id, datetime.now(timezone.utc) - timedelta(hours=1, seconds=1))
 
     resposta = client.get(
         "/api/simulados/historico",
-        headers={"Authorization": f"Bearer {token_para(app, estudante_id)}"},
+        headers={"Authorization": f"Bearer {token}"},
     )
 
     assert resposta.status_code == 401
@@ -217,16 +216,11 @@ def test_sessao_expira_apos_uma_hora_sem_atividade(client, app):
 
 def test_atividade_autenticada_renova_sessao(client, app):
     estudante_id = app.config["TEST_STUDENT_ID"]
-    with app.app_context():
-        estudante = db.session.get(Estudante, estudante_id)
-        estudante.last_activity_at = (
-            datetime.now(timezone.utc) - timedelta(minutes=55)
-        )
-        db.session.commit()
+    token = token_para(app, estudante_id, datetime.now(timezone.utc) - timedelta(minutes=55))
 
     resposta = client.post(
         "/api/sessao/atividade",
-        headers={"Authorization": f"Bearer {token_para(app, estudante_id)}"},
+        headers={"Authorization": f"Bearer {token}"},
     )
 
     assert resposta.status_code == 200
@@ -241,11 +235,12 @@ def test_atividade_autenticada_renova_sessao(client, app):
 
 def test_atividade_renova_jwt_proximo_da_expiracao(client, app):
     estudante_id = app.config["TEST_STUDENT_ID"]
+    inicial = token_para(app, estudante_id)
     with app.app_context():
-        estudante = db.session.get(Estudante, estudante_id)
+        claims = decode_token(inicial)
         token = create_access_token(
             identity=str(estudante_id),
-            additional_claims={"auth_version": estudante.auth_version},
+            additional_claims={"auth_version": claims["auth_version"], "sid": claims["sid"]},
             expires_delta=timedelta(hours=2),
         )
 
@@ -256,20 +251,36 @@ def test_atividade_renova_jwt_proximo_da_expiracao(client, app):
 
     assert resposta.status_code == 200
     assert resposta.get_json()["token"] != token
+    with app.app_context():
+        assert decode_token(resposta.get_json()["token"])["sid"] == claims["sid"]
+
+
+def test_logout_revoga_toda_a_sessao_sem_afetar_outro_dispositivo(client, app):
+    estudante_id = app.config["TEST_STUDENT_ID"]
+    token = token_para(app, estudante_id)
+    outro = token_para(app, estudante_id)
+    with app.app_context():
+        claims = decode_token(token)
+        renovado = create_access_token(
+            identity=str(estudante_id),
+            additional_claims={"auth_version": claims["auth_version"], "sid": claims["sid"]},
+        )
+    original = {"Authorization": f"Bearer {token}"}
+    assert client.post("/api/sessao/sair", headers=original).status_code == 204
+    assert client.post("/api/sessao/sair", headers=original).status_code == 204
+    assert client.get("/api/perfil", headers={"Authorization": f"Bearer {renovado}"}).status_code == 401
+    assert client.get("/api/perfil", headers={"Authorization": f"Bearer {outro}"}).status_code == 200
 
 
 def test_heartbeat_de_presenca_nao_renova_sessao_inativa(client, app):
     estudante_id = app.config["TEST_STUDENT_ID"]
     atividade_anterior = datetime.now(timezone.utc) - timedelta(minutes=50)
-    with app.app_context():
-        estudante = db.session.get(Estudante, estudante_id)
-        estudante.last_activity_at = atividade_anterior
-        db.session.commit()
+    token = token_para(app, estudante_id, atividade_anterior)
 
     resposta = client.post(
         "/api/presenca",
         json={"session_id": "00000000-0000-0000-0000-000000000005"},
-        headers={"Authorization": f"Bearer {token_para(app, estudante_id)}"},
+        headers={"Authorization": f"Bearer {token}"},
     )
 
     assert resposta.status_code == 200
@@ -412,7 +423,6 @@ def test_estudante_atualiza_perfil_com_senha_atual_e_revoga_token(
         headers={"Authorization": f"Bearer {token_antigo}"},
         json={
             "nome": "Aluna Atualizada",
-            "email": "aluna.nova@example.com",
             "nova_senha": "senha-nova-segura",
             "senha_atual": "senha-de-teste",
         },
@@ -422,7 +432,7 @@ def test_estudante_atualiza_perfil_com_senha_atual_e_revoga_token(
     assert resposta.get_json()["estudante"] == {
         "id": estudante_id,
         "nome": "Aluna Atualizada",
-        "email": "aluna.nova@example.com",
+        "email": "aluna@example.com",
         "is_admin": False,
         "aceita_avisos": True,
     }
@@ -436,7 +446,7 @@ def test_estudante_atualiza_perfil_com_senha_atual_e_revoga_token(
         headers={"Authorization": f"Bearer {token_novo}"},
     ).status_code == 200
     assert client.post("/api/login", json={
-        "email": "aluna.nova@example.com",
+        "email": "aluna@example.com",
         "senha": "senha-nova-segura",
     }).status_code == 200
 
@@ -461,6 +471,56 @@ def test_estudante_troca_so_o_nome_sem_senha_e_continua_logado(client, app):
     assert perfil.get_json()["nome"] == "Nome Novo"
 
 
+def test_troca_de_email_depende_do_codigo_e_da_sessao_que_solicitou(client, app, monkeypatch):
+    estudante_id = app.config["TEST_STUDENT_ID"]
+    primeira = {"Authorization": f"Bearer {token_para(app, estudante_id)}"}
+    segunda = {"Authorization": f"Bearer {token_para(app, estudante_id)}"}
+    enviar = MagicMock()
+    monkeypatch.setattr(auth, "enviar_email", enviar)
+    nova_caixa = "aluna.nova@example.com"
+    resposta = client.post("/api/perfil/email", headers=primeira, json={
+        "email": nova_caixa, "senha_atual": "senha-de-teste",
+    })
+    assert resposta.status_code == 202
+    assert client.get("/api/perfil", headers=primeira).get_json()["email"] == "aluna@example.com"
+    assert enviar.call_args.args[0] == nova_caixa
+    codigo = re.search(r"\b[0-9]{6}\b", enviar.call_args.args[2]).group()
+    assert client.post("/api/perfil/email/confirmar", headers=segunda, json={"codigo": codigo}).status_code == 400
+
+    confirmacao = client.post("/api/perfil/email/confirmar", headers=primeira, json={"codigo": codigo})
+    assert confirmacao.status_code == 200
+    novo_token = confirmacao.get_json()["token"]
+    novas = {"Authorization": f"Bearer {novo_token}"}
+    assert client.get("/api/perfil", headers=primeira).status_code == 401
+    assert client.get("/api/perfil", headers=segunda).status_code == 401
+    assert client.get("/api/perfil", headers=novas).get_json()["email"] == nova_caixa
+    assert client.post("/api/perfil/email/confirmar", headers=novas, json={"codigo": codigo}).status_code == 400
+
+
+def test_troca_de_email_recusa_enderecos_reservados(client, app, monkeypatch):
+    monkeypatch.setenv("OWNER_EMAILS", "admin@example.com,owner-reservado@example.com")
+    enviar = MagicMock()
+    monkeypatch.setattr(auth, "enviar_email", enviar)
+    headers = {"Authorization": f"Bearer {token_para(app, app.config['TEST_STUDENT_ID'])}"}
+    resposta = client.post("/api/perfil/email", headers=headers, json={
+        "email": "OWNER-RESERVADO@example.com", "senha_atual": "senha-de-teste",
+    })
+    assert resposta.status_code == 403
+    enviar.assert_not_called()
+
+
+def test_novo_vinculo_google_exige_provedor_autoritativo(client, app, monkeypatch):
+    monkeypatch.setenv("GOOGLE_CLIENT_ID", "teste.apps.googleusercontent.com")
+    claims = {"sub": "conta-google-de-teste", "email": "aluna@example.com", "email_verified": True}
+    monkeypatch.setattr(auth, "_verificar_token_google", lambda *_: claims)
+    dados = {"credential": "identidade-de-teste"}
+    assert client.post("/api/login/google", json=dados).status_code == 403
+    with app.app_context():
+        assert db.session.get(Estudante, app.config["TEST_STUDENT_ID"]).google_sub is None
+    claims["hd"] = "example.com"
+    assert client.post("/api/login/google", json=dados).status_code == 200
+
+
 @pytest.mark.parametrize(
     ("dados", "status"),
     [
@@ -471,7 +531,7 @@ def test_estudante_troca_so_o_nome_sem_senha_e_continua_logado(client, app):
         ({"email": "invalido", "senha_atual": "senha-de-teste"}, 400),
         (
             {"email": "admin@example.com", "senha_atual": "senha-de-teste"},
-            409,
+            400,
         ),
         (
             {
@@ -729,13 +789,13 @@ def test_exclusao_anonimiza_conta_preserva_simulados_e_revoga_token(
     ]
     assert len(excluidas[0]["simulations"]) == 1
     assert "email" not in excluidas[0]
-    assert excluidas[0]["original_name"] == "Aluna"
-    assert excluidas[0]["original_email"] == "aluna@example.com"
+    assert "original_name" not in excluidas[0]
+    assert "original_email" not in excluidas[0]
 
     with app.app_context():
         estudante = db.session.get(Estudante, estudante_id)
-        assert estudante.nome_original == "Aluna"
-        assert estudante.email_original == "aluna@example.com"
+        assert estudante.nome_original is None
+        assert estudante.email_original is None
 
 
 def test_exclusao_com_simulados_apaga_simulados_e_revisoes(client, app):
@@ -777,8 +837,6 @@ def test_exclusao_com_simulados_apaga_simulados_e_revisoes(client, app):
     assert painel["deleted_students"] == [{
         "id": estudante_id,
         "name": f"userdeleted{estudante_id}",
-        "original_name": None,
-        "original_email": None,
         "simulations": [],
     }]
 

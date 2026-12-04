@@ -148,6 +148,16 @@ def test_email_nao_confirmado_e_recusado(client):
     assert _entrar(client, _token(email_verified=False)).status_code == 401
 
 
+def test_email_externo_precisa_de_confirmacao_pelo_simu_oab(client, app):
+    assert _entrar(client, _token(email="aluna@example.com")).status_code == 403
+    with app.app_context():
+        assert Estudante.query.filter_by(email="aluna@example.com").first() is None
+
+
+def test_google_workspace_pode_criar_conta(client):
+    assert _entrar(client, _token(email="aluna@example.com", hd="example.com")).status_code == 200
+
+
 @pytest.mark.parametrize("campos", [
     {"aud": "outro-site.apps.googleusercontent.com"},
     {"iss": "https://evil.example.com"},
