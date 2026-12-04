@@ -7,22 +7,18 @@ from datetime import datetime, timedelta, timezone
 from urllib.parse import urlencode
 
 from flask import Blueprint, request, jsonify, current_app
-from flask_jwt_extended import (
-    create_access_token,
-    get_jwt,
-    jwt_required,
-    get_jwt_identity,
-)
-from sqlalchemy import update
+from flask_jwt_extended import get_jwt, get_jwt_identity, jwt_required
+from sqlalchemy import delete, update
 from sqlalchemy.exc import IntegrityError
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from werkzeug.security import generate_password_hash
 
 from app import emails
-from app.email import enviar
+from app.email import enviar, enviar_email
 from app.extensions import db
 from app.extensions import limiter
-from app.models import CadastroPendente, Estudante
+from app.models import CadastroPendente, Estudante, TrocaEmailPendente
+from app.sessions import encerrar_sessao, iniciar_sessao, token_da_sessao
 from app.temas import temas_extras_do_estudante
 from app.validators import EMAIL_PATTERN, email_valido, erro_de_senha
 from flask_limiter.util import get_remote_address
@@ -254,27 +250,14 @@ def confirmar_cadastro():
     db.session.add(estudante)
     db.session.delete(pendente)
     try:
+        db.session.flush()
+        resposta = _resposta_de_login(estudante)
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
         return jsonify({"erro": "Este email já está cadastrado."}), 409
 
-    # Já devolve o login pronto, para o aluno não digitar a senha de novo.
-    token = create_access_token(
-        identity=str(estudante.id),
-        additional_claims={"auth_version": estudante.auth_version},
-    )
-    return jsonify({
-        "mensagem": "Conta confirmada!",
-        "token": token,
-        "estudante": {
-            "id": estudante.id,
-            "nome": estudante.nome,
-        },
-        "is_admin": tem_acesso_ao_painel(estudante),
-        "can_use_personal_theme": estudante_pode_usar_tema_pessoal(estudante),
-        "extra_themes": temas_extras_do_estudante(estudante),
-    }), 201
+    return jsonify({**resposta, "mensagem": "Conta confirmada!"}), 201
 
 
 @auth_bp.route("/api/cadastro/reenviar", methods=["POST"])
@@ -352,25 +335,9 @@ def login():
 
     if email_configurado_como_admin(estudante.email) and not estudante.is_admin:
         estudante.is_admin = True
-    estudante.last_activity_at = datetime.now(timezone.utc)
+    resposta = _resposta_de_login(estudante)
     db.session.commit()
-
-    token = create_access_token(
-        identity=str(estudante.id),
-        additional_claims={"auth_version": estudante.auth_version},
-    )
-
-    return jsonify({
-        "mensagem": "Login aprovado",
-        "token": token,
-        "estudante": {
-            "id": estudante.id,
-            "nome": estudante.nome,
-        },
-        "is_admin": tem_acesso_ao_painel(estudante),
-        "can_use_personal_theme": estudante_pode_usar_tema_pessoal(estudante),
-        "extra_themes": temas_extras_do_estudante(estudante),
-    }), 200
+    return jsonify(resposta), 200
 
 
 @auth_bp.route("/api/sessao/atividade", methods=["POST"])
@@ -382,11 +349,17 @@ def registrar_atividade_sessao():
         estudante = db.session.get(Estudante, int(get_jwt_identity()))
         if estudante is None or estudante.is_deleted:
             return jsonify({"erro": "Estudante não encontrado."}), 404
-        resposta["token"] = create_access_token(
-            identity=str(estudante.id),
-            additional_claims={"auth_version": estudante.auth_version},
-        )
+        resposta["token"] = token_da_sessao(estudante, get_jwt()["sid"])
     return jsonify(resposta), 200
+
+
+@auth_bp.post("/api/sessao/sair")
+@jwt_required(skip_revocation_check=True)
+def sair():
+    sessao_id = get_jwt().get("sid")
+    if isinstance(sessao_id, str):
+        encerrar_sessao(sessao_id, int(get_jwt_identity()))
+    return "", 204
 
 
 # Perfil protegido: exige token JWT
@@ -508,24 +481,26 @@ def redefinir_senha():
 
 @auth_bp.route("/api/perfil", methods=["PATCH"])
 @jwt_required()
+@limiter.limit("30 per hour", key_func=get_jwt_identity)
 def editar_perfil():
     dados = request.get_json(silent=True)
-    campos_permitidos = {"nome", "email", "senha_atual", "nova_senha", "aceita_avisos"}
+    campos_permitidos = {"nome", "senha_atual", "nova_senha", "aceita_avisos"}
     if not isinstance(dados, dict) or not dados:
         return jsonify({"erro": "Informe os dados do perfil em formato JSON."}), 400
     if not set(dados).issubset(campos_permitidos):
         return jsonify({"erro": "A solicitação contém campos não permitidos."}), 400
-    if not ({"nome", "email", "nova_senha", "aceita_avisos"} & set(dados)):
+    if not ({"nome", "nova_senha", "aceita_avisos"} & set(dados)):
         return jsonify({"erro": "Informe ao menos um dado para atualizar."}), 400
     # Trocar só o nome não mexe no acesso à conta, então não pede senha
     # (e também funciona para quem entrou com o Google e não tem senha).
-    # Email e senha continuam exigindo a senha atual.
-    muda_acesso = bool({"email", "nova_senha"} & set(dados))
+    muda_acesso = "nova_senha" in dados
     if muda_acesso and "senha_atual" not in dados:
         return jsonify({
-            "erro": "Informe a senha atual para alterar o email ou a senha."
+            "erro": "Informe a senha atual para alterar a senha."
         }), 400
-    if "senha_atual" in dados and not isinstance(dados["senha_atual"], str):
+    if "senha_atual" in dados and (
+        not isinstance(dados["senha_atual"], str) or len(dados["senha_atual"]) > 128
+    ):
         return jsonify({"erro": "Senha atual incorreta."}), 401
 
     estudante = db.session.get(Estudante, int(get_jwt_identity()))
@@ -553,30 +528,22 @@ def editar_perfil():
             }), 400
         estudante.nome = nome.strip()
 
-    if "email" in dados:
-        email = dados["email"]
-        if not email_valido(email):
-            return jsonify({"erro": "Informe um email válido."}), 400
-        email = email.strip().lower()
-        duplicado = Estudante.query.filter(
-            Estudante.email == email,
-            Estudante.id != estudante.id,
-        ).first()
-        if duplicado:
-            return jsonify({"erro": "Este email já está cadastrado."}), 409
-        estudante.email = email
-
     if "nova_senha" in dados:
         senha = dados["nova_senha"]
         erro_senha = erro_de_senha(senha)
         if erro_senha:
             return jsonify({"erro": erro_senha}), 400
-        estudante.set_senha(senha)
+        atualizado = db.session.execute(update(Estudante).where(
+            Estudante.id == estudante.id, Estudante.auth_version == get_jwt()["auth_version"],
+            Estudante.is_deleted.is_(False),
+        ).values(
+            senha_hash=generate_password_hash(senha), auth_version=Estudante.auth_version + 1,
+        ).execution_options(synchronize_session=False)).rowcount
+        if not atualizado:
+            db.session.rollback()
+            return jsonify({"erro": "A sessão mudou. Entre novamente para continuar."}), 409
 
     estudante.last_activity_at = datetime.now(timezone.utc)
-    # Só email ou senha novos derrubam as sessões dos outros dispositivos.
-    if muda_acesso:
-        estudante.auth_version += 1
     try:
         db.session.commit()
     except IntegrityError:
@@ -591,11 +558,116 @@ def editar_perfil():
             "is_admin": tem_acesso_ao_painel(estudante),
             "aceita_avisos": estudante.aceita_avisos,
         },
-        "token": create_access_token(
-            identity=str(estudante.id),
-            additional_claims={"auth_version": estudante.auth_version},
-        ),
+        "token": token_da_sessao(estudante, get_jwt()["sid"]),
     }), 200
+
+
+def _hash_troca_email(pendente, codigo):
+    dados = f"troca-email:{pendente.estudante_id}:{pendente.sessao_id}:{pendente.email}:{codigo}"
+    return hmac.new(current_app.config["JWT_SECRET_KEY"].encode(), dados.encode(), hashlib.sha256).hexdigest()
+
+
+def _erro_novo_email(estudante, email):
+    if email_configurado_como_admin(email) or email_configurado_como_admin(estudante.email):
+        return jsonify({"erro": "Endereços administrativos não podem ser alterados por aqui."}), 403
+    if Estudante.query.filter_by(email=email).first() is not None:
+        return jsonify({"erro": "Este email já está cadastrado."}), 409
+    return None
+
+
+@auth_bp.post("/api/perfil/email")
+@jwt_required()
+@limiter.limit("5 per hour", key_func=get_jwt_identity)
+def iniciar_troca_email():
+    dados = request.get_json(silent=True)
+    email = dados.get("email") if isinstance(dados, dict) else None
+    senha = dados.get("senha_atual") if isinstance(dados, dict) else None
+    if not email_valido(email):
+        return jsonify({"erro": "Informe um email válido."}), 400
+    estudante = db.session.get(Estudante, int(get_jwt_identity()))
+    if not isinstance(senha, str) or len(senha) > 128 or not estudante.verificar_senha(senha):
+        return jsonify({"erro": "Senha atual incorreta."}), 401
+
+    email = email.strip().lower()
+    erro = _erro_novo_email(estudante, email)
+    if erro:
+        return erro
+    agora = _agora()
+    TrocaEmailPendente.query.filter(TrocaEmailPendente.expira_em <= agora).delete(
+        synchronize_session=False,
+    )
+    pendente = TrocaEmailPendente(
+        estudante_id=estudante.id, email=email, sessao_id=get_jwt()["sid"],
+        auth_version=estudante.auth_version, tentativas=0, expira_em=agora + timedelta(minutes=15),
+    )
+    codigo = f"{secrets.randbelow(10**6):06d}"
+    pendente.codigo_hash = _hash_troca_email(pendente, codigo)
+    try:
+        db.session.merge(pendente)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"erro": "Já existe uma solicitação em andamento. Tente novamente."}), 409
+
+    try:
+        enviar_email(email, "Confirme seu novo email no Simu OAB",
+                     f"Seu código é {codigo}. Ele é válido por 15 minutos.")
+    except (OSError, RuntimeError):
+        current_app.logger.exception("Falha ao enviar confirmação de troca de email.")
+        return jsonify({"erro": "Não foi possível enviar o código. Tente novamente."}), 503
+    return jsonify({"email": email}), 202
+
+
+@auth_bp.post("/api/perfil/email/confirmar")
+@jwt_required()
+@limiter.limit("15 per hour", key_func=get_jwt_identity)
+def confirmar_troca_email():
+    dados = request.get_json(silent=True)
+    codigo = dados.get("codigo") if isinstance(dados, dict) else None
+    estudante = db.session.get(Estudante, int(get_jwt_identity()))
+    pendente = db.session.get(TrocaEmailPendente, estudante.id)
+    sessao_id = get_jwt()["sid"]
+    invalido = {"erro": "Código inválido ou expirado. Confira ou solicite outro."}
+    if (not isinstance(codigo, str) or len(codigo) != 6 or not codigo.isascii()
+            or not codigo.isdigit() or not pendente or pendente.sessao_id != sessao_id
+            or pendente.auth_version != estudante.auth_version):
+        return jsonify(invalido), 400
+
+    desafio = (
+        TrocaEmailPendente.estudante_id == estudante.id,
+        TrocaEmailPendente.codigo_hash == pendente.codigo_hash,
+        TrocaEmailPendente.expira_em > _agora(),
+        TrocaEmailPendente.tentativas < 5,
+    )
+    if not hmac.compare_digest(pendente.codigo_hash, _hash_troca_email(pendente, codigo)):
+        db.session.execute(update(TrocaEmailPendente).where(*desafio).values(
+            tentativas=TrocaEmailPendente.tentativas + 1,
+        ).execution_options(synchronize_session=False))
+        db.session.commit()
+        return jsonify(invalido), 400
+
+    email = pendente.email
+    erro = _erro_novo_email(estudante, email)
+    if erro:
+        return erro
+    try:
+        consumido = db.session.execute(delete(TrocaEmailPendente).where(
+            *desafio,
+        ).execution_options(synchronize_session=False)).rowcount
+        if not consumido:
+            return jsonify(invalido), 400
+        atualizado = db.session.execute(update(Estudante).where(
+            Estudante.id == estudante.id, Estudante.auth_version == pendente.auth_version,
+            Estudante.is_deleted.is_(False),
+        ).values(email=email, auth_version=Estudante.auth_version + 1)).rowcount
+        if not atualizado:
+            db.session.rollback()
+            return jsonify(invalido), 400
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return jsonify({"erro": "Este email já está cadastrado."}), 409
+    return jsonify({"email": email, "token": token_da_sessao(estudante, sessao_id)}), 200
 
 
 # Login com Google
@@ -639,10 +711,7 @@ def _verificar_token_google(credencial, ids_de_cliente):
 
 
 def _resposta_de_login(estudante):
-    token = create_access_token(
-        identity=str(estudante.id),
-        additional_claims={"auth_version": estudante.auth_version},
-    )
+    token = iniciar_sessao(estudante)
     return {
         "mensagem": "Login aprovado",
         "token": token,
@@ -693,8 +762,13 @@ def login_google():
 
     estudante = Estudante.query.filter_by(google_sub=sub).first()
     if estudante is None:
-        # Primeira vez com Google: liga à conta que já usa o mesmo email.
-        # É seguro porque o Google confirmou que a pessoa é dona do email.
+        dominio_google = info.get("hd")
+        if not (email.endswith("@gmail.com") or (
+            isinstance(dominio_google, str) and dominio_google.strip()
+        )):
+            return jsonify({
+                "erro": "Entre com email e senha ou cadastre-se usando o código enviado ao seu email."
+            }), 403
         estudante = Estudante.query.filter_by(email=email).first()
         if estudante is not None:
             if estudante.google_sub and estudante.google_sub != sub:
@@ -717,11 +791,12 @@ def login_google():
 
     if email_configurado_como_admin(estudante.email) and not estudante.is_admin:
         estudante.is_admin = True
-    estudante.last_activity_at = datetime.now(timezone.utc)
     try:
+        db.session.flush()
+        resposta = _resposta_de_login(estudante)
         db.session.commit()
     except IntegrityError:
         db.session.rollback()
         return jsonify(GOOGLE_INVALIDO), 409
 
-    return jsonify(_resposta_de_login(estudante)), 200
+    return jsonify(resposta), 200

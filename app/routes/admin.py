@@ -8,7 +8,10 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 from sqlalchemy.exc import IntegrityError
 from app.extensions import db
 from app.date_utils import isoformat_utc
-from app.models import Apoiador, Cargo, Estudante, Presenca, RespostaRevisao, ResultadoSimulado
+from app.models import (
+    Apoiador, Cargo, Estudante, Presenca, RespostaRevisao, ResultadoSimulado,
+    Sessao, TrocaEmailPendente,
+)
 from app.idempotencia import apagar_envios
 from app.temas import TEMAS_EXTRAS, normalizar_temas
 from app.permissoes import (
@@ -79,7 +82,7 @@ def apagar_historico(estudante_id):
     return simulados, revisoes
 
 
-def excluir_conta(estudante, apagar_simulados, guardar_identificacao=False):
+def excluir_conta(estudante, apagar_simulados):
     """Tira nome, email e acesso da conta. Não faz commit.
 
     A linha do estudante continua (marcada como excluída) para que o id
@@ -87,22 +90,13 @@ def excluir_conta(estudante, apagar_simulados, guardar_identificacao=False):
     recusados. Sem apagar_simulados, os simulados ficam ligados ao apelido
     userdeleted<id>.
 
-    Com guardar_identificacao, o nome e o email antigos ficam guardados à
-    parte (só o painel admin mostra). Usado apenas quando o administrador
-    exclui mantendo os simulados; quando o próprio aluno se exclui, nada
-    que o identifique é guardado.
+    O histórico mantido não inclui o nome nem o email originais.
     """
-    if guardar_identificacao:
-        estudante.nome_original = estudante.nome
-        estudante.email_original = estudante.email
-    else:
-        estudante.nome_original = None
-        estudante.email_original = None
-        # Avisos de apoio via Pix também identificam a pessoa (LGPD).
-        Apoiador.query.filter(
-            (Apoiador.estudante_id == estudante.id)
-            | (Apoiador.email == estudante.email.lower())
-        ).delete(synchronize_session=False)
+    estudante.nome_original = None
+    estudante.email_original = None
+    Apoiador.query.filter_by(estudante_id=estudante.id).delete(synchronize_session=False)
+    Sessao.query.filter_by(estudante_id=estudante.id).delete(synchronize_session=False)
+    TrocaEmailPendente.query.filter_by(estudante_id=estudante.id).delete(synchronize_session=False)
     db.session.query(Presenca).filter_by(
         estudante_id=estudante.id
     ).update({"estudante_id": None}, synchronize_session=False)
@@ -320,14 +314,10 @@ def dashboard_admin():
             if estudante.id in presencas_por_estudante
         ]
     if "excluidas" in areas:
-        # Todas as contas excluídas, com os simulados mantidos. O nome e o
-        # email antigos só existem nas excluídas pelo admin com "manter".
         resposta["deleted_students"] = [
             {
                 "id": estudante.id,
                 "name": estudante.nome,
-                "original_name": estudante.nome_original,
-                "original_email": estudante.email_original,
                 "simulations": simulados_por_estudante.get(estudante.id, []),
             }
             for estudante in (
@@ -497,7 +487,6 @@ def excluir_usuario_admin(estudante_id):
     excluir_conta(
         estudante,
         apagar_simulados=destino == "apagar",
-        guardar_identificacao=destino == "manter",
     )
     db.session.commit()
 
@@ -610,7 +599,7 @@ def editar_usuario_admin(estudante_id):
 @admin_bp.route("/api/admin/users/<int:estudante_id>/themes", methods=["PUT"])
 @jwt_required()
 def atualizar_temas_usuario(estudante_id):
-    _, erro = exigir_admin("alunos")
+    ator, erro = exigir_admin("alunos")
     if erro:
         return erro
 
@@ -629,6 +618,9 @@ def atualizar_temas_usuario(estudante_id):
     estudante = db.session.get(Estudante, estudante_id)
     if not estudante or estudante.is_deleted:
         return jsonify({"erro": "Conta não encontrada."}), 404
+    proibido = _sem_permissao_para(ator, estudante)
+    if proibido:
+        return proibido
 
     estudante.temas_extras = normalizar_temas(temas)
     db.session.commit()

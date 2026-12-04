@@ -3,11 +3,9 @@
 - GET /api/perfil/dados: baixa uma cópia de tudo o que o servidor guarda
   sobre a conta (acesso e portabilidade).
 - DELETE /api/perfil: exclui a conta e apaga simulados, respostas e avisos
-  de apoio via Pix (eliminação). Pede a senha atual; quem só entra com o
-  Google confirma digitando o próprio email.
+  de apoio via Pix vinculados à conta (eliminação). Pede a senha atual.
 """
 from datetime import datetime, timezone
-import hmac
 
 from flask import Blueprint, jsonify, request
 from flask_jwt_extended import get_jwt_identity, jwt_required
@@ -52,10 +50,7 @@ def exportar_dados():
     )
 
     apoios = (
-        Apoiador.query.filter(
-            (Apoiador.estudante_id == estudante.id)
-            | (Apoiador.email == estudante.email.lower())
-        )
+        Apoiador.query.filter_by(estudante_id=estudante.id)
         .order_by(Apoiador.criado_em.asc())
         .all()
     )
@@ -126,22 +121,10 @@ def excluir_propria_conta():
     if not isinstance(dados, dict):
         dados = {}
     senha = dados.get("senha_atual")
-    confirmacao = dados.get("confirmacao_email")
-
-    if isinstance(senha, str) and senha:
-        if not estudante.verificar_senha(senha):
-            return jsonify({"erro": "Senha atual incorreta."}), 401
-    elif estudante.google_sub and isinstance(confirmacao, str):
-        # Conta criada pelo Google não tem senha conhecida: confirma pelo email.
-        if not hmac.compare_digest(
-            confirmacao.strip().lower().encode(),
-            estudante.email.lower().encode(),
-        ):
-            return jsonify({"erro": "O email digitado não confere."}), 400
-    else:
-        return jsonify({
-            "erro": "Informe sua senha atual para excluir a conta."
-        }), 400
+    if not isinstance(senha, str) or not senha:
+        return jsonify({"erro": "Informe sua senha atual para excluir a conta."}), 400
+    if len(senha) > 128 or not estudante.verificar_senha(senha):
+        return jsonify({"erro": "Senha atual incorreta."}), 401
 
     motivo = conta_protegida(estudante)
     if motivo:

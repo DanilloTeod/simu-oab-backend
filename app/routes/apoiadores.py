@@ -108,8 +108,13 @@ def informar_apoio():
         return jsonify({"erro": f"A mensagem pode ter no máximo {MAX_MENSAGEM} caracteres."}), 400
 
     estudante = _estudante_logado()
-    # Um aviso pendente por email: avisar de novo só atualiza o mesmo pedido.
-    apoiador = Apoiador.query.filter_by(email=email, agradecido_em=None).first()
+    # Só a conta que criou um aviso pode atualizá-lo pelo formulário.
+    apoiador = (
+        Apoiador.query.filter_by(
+            estudante_id=estudante.id, email=email, agradecido_em=None,
+        ).first()
+        if estudante else None
+    )
     if apoiador is None:
         apoiador = Apoiador(email=email)
         db.session.add(apoiador)

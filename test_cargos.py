@@ -117,6 +117,9 @@ def test_cargo_alunos_nao_mexe_em_contas_do_painel(client, app):
     assert client.delete(
         f"/api/admin/users/{owner_id}?simulados=manter", headers=cabecalhos,
     ).status_code == 403
+    assert client.put(
+        f"/api/admin/users/{owner_id}/themes", headers=cabecalhos, json={"themes": []},
+    ).status_code == 403
     # Aluno comum ele pode editar.
     assert client.patch(
         f"/api/admin/users/{app.config['TEST_STUDENT_ID']}",

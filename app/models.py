@@ -55,6 +55,24 @@ class Estudante(db.Model): # tabela estudante
     def verificar_senha(self, senha_pura): # compara os hash's 
         return check_password_hash(self.senha_hash, senha_pura)
 
+class Sessao(db.Model):
+    """Sessão revogável que permanece a mesma nas renovações do JWT."""
+
+    id = db.Column(db.String(32), primary_key=True)
+    estudante_id = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=False, index=True)
+    ultima_atividade = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
+
+
+class TrocaEmailPendente(db.Model):
+    estudante_id = db.Column(db.Integer, db.ForeignKey('estudante.id'), primary_key=True)
+    email = db.Column(db.String(150), nullable=False)
+    sessao_id = db.Column(db.String(32), nullable=False)
+    auth_version = db.Column(db.Integer, nullable=False)
+    codigo_hash = db.Column(db.String(64), nullable=False)
+    tentativas = db.Column(db.Integer, nullable=False)
+    expira_em = db.Column(db.DateTime(timezone=True), nullable=False, index=True)
+
+
 class Cargo(db.Model):
     """Cargo criado pelos owners no painel admin (aba Cargos).
 

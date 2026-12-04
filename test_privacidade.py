@@ -89,7 +89,7 @@ def test_excluir_conta_apaga_dados_e_derruba_sessao(client, app):
     assert login.status_code == 401
 
 
-def test_conta_google_confirma_pelo_email(client, app):
+def test_conta_google_tambem_exige_senha_atual(client, app):
     aluna = app.config["TEST_STUDENT_ID"]
     with app.app_context():
         db.session.get(Estudante, aluna).google_sub = "google-123"
@@ -97,12 +97,12 @@ def test_conta_google_confirma_pelo_email(client, app):
     headers = _auth(app, aluna)
 
     errado = client.delete(
-        "/api/perfil", json={"confirmacao_email": "outro@example.com"}, headers=headers
+        "/api/perfil", json={"confirmacao_email": "aluna@example.com"}, headers=headers
     )
     assert errado.status_code == 400
 
     certo = client.delete(
-        "/api/perfil", json={"confirmacao_email": " Aluna@Example.com "}, headers=headers
+        "/api/perfil", json={"senha_atual": "senha-de-teste"}, headers=headers
     )
     assert certo.status_code == 200
 

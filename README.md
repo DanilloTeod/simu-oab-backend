@@ -91,7 +91,7 @@ Todos os emails têm versão em texto e em HTML com a mesma moldura (logo, cart�
 
 ### Login com Google
 
-`POST /api/login/google` recebe `{"credential": "<ID token>"}` gerado pelo botão do Google no frontend. O backend confere o token com a biblioteca `google-auth` (assinatura, validade, emissor e se o destinatário é o nosso ID de cliente) e exige que o Google tenha confirmado o email. Na primeira vez, liga a conta que já usa o mesmo email ou cria uma nova, sem senha conhecida (a pessoa pode criar uma em "Esqueci minha senha"). Depois disso a conta é encontrada pelo identificador do Google (`google_sub`), mesmo que o email mude.
+`POST /api/login/google` recebe `{"credential": "<ID token>"}` gerado pelo botão do Google no frontend. O backend confere assinatura, validade, emissor, destinatário e a confirmação do email. No primeiro acesso, o login vincula ou cria uma conta quando o Google é o provedor do endereço (Gmail ou Workspace). Para endereços externos, use email e senha ou o cadastro com código do Simu OAB. Contas já vinculadas entram pelo identificador Google (`google_sub`).
 
 Configure `GOOGLE_CLIENT_ID` com o ID de cliente OAuth criado no Google Cloud (tipo "Aplicativo da Web"). Ele não é segredo e é o mesmo valor usado no frontend. Sem ele, a rota responde 503. A validação baixa as chaves públicas de `www.googleapis.com`, domínio liberado na conta gratuita do PythonAnywhere.
 
@@ -179,12 +179,11 @@ Retorna `404` se o estudante associado ao token não existir. As rotas protegida
 
 ### `PATCH /api/perfil`
 
-Atualiza nome, email e/ou senha da própria conta. `senha_atual` é obrigatória para qualquer alteração; quando uma nova senha é enviada, ela deve ter ao menos oito caracteres. Email deve ser válido e não pode pertencer a outra conta.
+Atualiza nome, senha ou preferência de avisos da própria conta. A troca da senha exige `senha_atual` e a nova senha deve ter ao menos oito caracteres.
 
 ```json
 {
   "nome": "Ana Silva",
-  "email": "ana.nova@example.com",
   "senha_atual": "senha-atual",
   "nova_senha": "nova-senha-segura"
 }
@@ -192,7 +191,15 @@ Atualiza nome, email e/ou senha da própria conta. `senha_atual` é obrigatória
 
 Também aceita `{"aceita_avisos": true|false}` sozinho (sem senha): é a opção "Receber avisos por email" de Minha conta.
 
-Resposta `200` contém `estudante` atualizado (`id`, `nome`, `email`, `is_admin`, `aceita_avisos`) e um novo `token`. A alteração invalida os tokens de sessão anteriores, inclusive o usado na requisição; use o token retornado. Retorna `400` para dados inválidos, `401` para senha atual incorreta ou `409` para email já cadastrado.
+Resposta `200` contém `estudante` atualizado (`id`, `nome`, `email`, `is_admin`, `aceita_avisos`) e um novo `token`. Alterar a senha invalida os tokens anteriores. Use o token retornado.
+
+### `POST /api/perfil/email` e `POST /api/perfil/email/confirmar`
+
+Envie `email` e `senha_atual` para solicitar um código de seis dígitos no endereço novo. A API retorna `202` e mantém o endereço antigo. Envie `codigo` à confirmação usando a mesma sessão em até 15 minutos e cinco tentativas. A confirmação atualiza o email, invalida os tokens anteriores e retorna `email` e `token`. Endereços administrativos reservados são bloqueados nesta operação.
+
+### `POST /api/sessao/sair`
+
+Recebe o JWT no cabeçalho e retorna `204`. O servidor revoga os tokens daquela sessão, inclusive os emitidos por renovação. Outras sessões da mesma conta continuam válidas. Após a atualização, tokens emitidos antes do cadastro de sessões no servidor exigem novo login.
 
 ### `GET /api/perfil/dados`
 
@@ -200,7 +207,7 @@ Baixa um JSON com tudo o que o servidor guarda sobre a conta logada (dados da co
 
 ### `DELETE /api/perfil`
 
-O próprio aluno exclui a conta. Recebe `{"senha_atual": "..."}` (conta criada pelo Google sem senha: `{"confirmacao_email": "<email da conta>"}`). Apaga simulados, respostas e presenças, tira nome, email e acesso, e derruba as sessões. O último administrador e os emails de `ADMIN_EMAILS` não podem se excluir (409). Limite de 10 por hora.
+O próprio aluno exclui a conta com `{"senha_atual": "..."}`. Quem começou com Google pode definir uma senha em "Esqueci minha senha". A exclusão apaga simulados, respostas e avisos de Pix vinculados, desassocia presenças, remove nome e email e revoga as sessões. O último administrador e os emails de `ADMIN_EMAILS` não podem se excluir (409). Limite de 10 por hora.
 
 ### `POST /api/senha/recuperar`
 
@@ -294,7 +301,7 @@ Rota pública do botão "Apoie o projeto" (Pix). Desligado (o padrão), responde
 
 ### `POST /api/apoio/confirmacao`
 
-"Já fiz meu Pix": recebe `{"nome": "...", "email": "...", "valor": "10,50", "mensagem": "..."}` (valor e mensagem opcionais) e responde `201`. Só funciona com o apoio ligado (`404` se desligado). Com sessão, liga o aviso à conta. Repetir com o mesmo email atualiza o aviso pendente em vez de criar outro. Manda um email ao suporte com o link do painel. Limites: 3 por 10 minutos e 10 por dia por IP, 100 por dia no site todo.
+"Já fiz meu Pix": recebe `{"nome": "...", "email": "...", "valor": "10,50", "mensagem": "..."}` (valor e mensagem opcionais) e responde `201`. Só funciona com o apoio ligado (`404` se desligado). Um novo aviso de visitante fica sem vínculo. Com sessão, um reenvio com o mesmo email só atualiza um aviso pendente da própria conta. Manda um email ao suporte com o link do painel. Limites: 3 por 10 minutos e 10 por dia por IP, 100 por dia no site todo.
 
 ### `GET /api/simulados/historico`
 
@@ -352,7 +359,7 @@ Só owners dão cargos, criam contas de administrador e mexem (editar, excluir, 
 | `POST /api/admin/users` | Cria uma conta com `nome`, `email`, `senha` (mínimo oito caracteres) e `is_admin` opcional. |
 | `PATCH /api/admin/users/<id>` | Atualiza nome, email e/ou senha da conta. |
 | `PATCH /api/admin/users/<id>/role` | Só owners. Recebe `{"cargo": "aluno" \| "admin" \| <id do cargo>}` (`{"is_admin": true/false}` ainda vale). Devolve `role` (`tipo`: `owner`, `admin`, `cargo` ou `aluno`). |
-| `DELETE /api/admin/users/<id>` | `?simulados=manter` (padrão) ou `apagar`. Troca o nome por `userdeleted<id>`, tira email e senha, revoga os tokens e desassocia presenças. Com `manter`, os simulados continuam e o nome e o email antigos ficam guardados em `nome_original`/`email_original`, visíveis só em `deleted_students` do painel (`original_name`, `original_email`). Com `apagar`, nada que identifique a pessoa é guardado. |
+| `DELETE /api/admin/users/<id>` | `?simulados=manter` (padrão) ou `apagar`. Troca o nome por `userdeleted<id>`, tira email e senha, revoga as sessões e desassocia presenças. Com `manter`, os simulados ficam ligados ao identificador interno. |
 | `GET /api/admin/apoio` | Configuração completa do apoio via Pix, como o público vê (`publico`) e uma prévia mesmo desligado (`previa`). |
 | `PUT /api/admin/apoio` | Salva a configuração: `ativo`, `tipo_chave` (`cpf`, `cnpj`, `email`, `telefone`, `aleatoria`), `chave` (validada e normalizada; CPF/CNPJ com dígito verificador), `nome_recebedor` (até 25), `cidade` (até 15), `descricao_pix`, `valores` (até 8, de R$ 1 a R$ 9.999,99), `titulo`, `mensagem`, `texto_botao` e `locais` (`inicio`, `rodape`, `menu`). Mudar chave, nome, cidade ou ligar/desligar manda um email de aviso ao suporte. |
 | `GET /api/admin/apoiadores` | Avisos de apoio ("Já fiz meu Pix"), pendentes primeiro, com `pendentes` e `email_configurado`. |
@@ -372,11 +379,11 @@ Só owners dão cargos, criam contas de administrador e mexem (editar, excluir, 
 
 Os emails do "Escrever email" saem um por aluno (ninguém vê o endereço de outro), assinados pelo suporte. Os enviados para **todos os alunos** pulam quem desligou "Receber avisos por email" e trazem no rodapé o motivo e o link "Parar de receber" (página `/avisos?t=<token>` do site, que usa `GET`/`POST /api/avisos`); o email também leva `List-Unsubscribe` de um clique para o Gmail. Para alunos escolhidos, quem desligou os avisos fica de fora, a menos que o admin marque `incluir_sem_avisos` (para assuntos da própria conta).
 
-O sistema impede excluir a própria conta ou remover/excluir o último administrador. Ao excluir uma conta, o registro interno é mantido como marcador para preservar a relação técnica com simulados existentes; ele não pode mais entrar e não aparece na lista de contas. Só quando o admin exclui mantendo os simulados o nome e o email antigos ficam guardados para o painel; quando o próprio aluno exclui a conta (`DELETE /api/perfil`), nada que o identifique é guardado.
+O painel impede excluir a própria conta ou remover/excluir o último administrador. Ao excluir uma conta, o registro interno fica como marcador para os simulados mantidos. Novas exclusões deixam de guardar o nome e email antigos, e o painel fica restrito ao identificador interno.
 
 ## Integração com o frontend
 
-O cliente da API está em [`src/js/api.js`](../simu-oab-frontend/src/js/api.js). Atualmente, ele chama o backend publicado em `https://danilloteod.pythonanywhere.com` para:
+O cliente HTTP está em [`src/api/client.ts`](https://github.com/DanilloTeod/simu-oab/blob/main/src/api/client.ts). Ele chama o backend publicado em `https://danilloteod.pythonanywhere.com` para:
 
 | Ação no frontend | Requisição |
 | --- | --- |
