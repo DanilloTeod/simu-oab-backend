@@ -12,7 +12,7 @@ from flask_jwt_extended import get_jwt_identity, jwt_required
 
 from app.date_utils import isoformat_utc
 from app.extensions import db, limiter
-from app.models import Apoiador, Estudante, RespostaRevisao, ResultadoSimulado
+from app.models import Apoiador, Estudante, RespostaRevisao, ResultadoSimulado, SessaoInedita
 from app.permissoes import tem_acesso_ao_painel
 from app.routes.admin import conta_protegida, excluir_conta
 
@@ -49,6 +49,11 @@ def exportar_dados():
         .all()
     )
 
+    ineditas = (
+        SessaoInedita.query.filter_by(estudante_id=estudante.id)
+        .order_by(SessaoInedita.criada_em.asc(), SessaoInedita.id.asc())
+        .all()
+    )
     apoios = (
         Apoiador.query.filter_by(estudante_id=estudante.id)
         .order_by(Apoiador.criado_em.asc())
@@ -89,6 +94,19 @@ def exportar_dados():
                 "acertou": revisao.acertou,
             }
             for revisao in revisoes
+        ],
+        "sessoes_ineditas": [
+            {
+                "id": sessao.id,
+                "modo": sessao.modo,
+                "origem": sessao.origem,
+                "criada_em": isoformat_utc(sessao.criada_em),
+                "corrigida_em": isoformat_utc(sessao.corrigida_em),
+                "resultado_id": sessao.resultado_id,
+                "questoes": [questao["pergunta"]["id"] for questao in sessao.questoes],
+                "respostas": sessao.respostas,
+            }
+            for sessao in ineditas
         ],
         "apoios_via_pix_informados": [
             {

@@ -18,11 +18,13 @@ import os
 import sys
 from pathlib import Path
 
+from sqlalchemy import inspect, select
+
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.extensions import db  # noqa: E402
 from app.gabaritos import gabarito_da_edicao, resposta_correta  # noqa: E402
-from app.models import RespostaRevisao, ResultadoSimulado  # noqa: E402
+from app.models import RespostaRevisao, ResultadoSimulado, SessaoInedita  # noqa: E402
 
 
 def _questao(edicao, question_id):
@@ -49,7 +51,15 @@ def recorrigir(aplicar=False):
     """Recorrige tudo e devolve um resumo. Só grava com aplicar=True."""
     resumo = {"simulados": 0, "questoes": 0, "alunos": set(), "revisoes": 0, "mudancas": []}
 
-    for simulado in ResultadoSimulado.query.order_by(ResultadoSimulado.id).all():
+    simulados_oficiais = ResultadoSimulado.query
+    # As sessões da R13 preservam o gabarito usado na correção, inclusive para
+    # oficiais de um simulado misto. Bancos antigos ainda não têm o vínculo.
+    if inspect(db.session.connection()).has_table(SessaoInedita.__tablename__):
+        vinculo_inedito = select(SessaoInedita.id).where(
+            SessaoInedita.resultado_id == ResultadoSimulado.id,
+        ).exists()
+        simulados_oficiais = simulados_oficiais.filter(~vinculo_inedito)
+    for simulado in simulados_oficiais.order_by(ResultadoSimulado.id).all():
         respostas = simulado.respostas_marcadas or []
         novas = []
         diferenca = 0
