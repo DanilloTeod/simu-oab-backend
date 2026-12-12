@@ -7,11 +7,10 @@ import os
 from sqlalchemy import inspect, text
 from werkzeug.middleware.proxy_fix import ProxyFix
 from app.extensions import db, jwt, limiter
-
-load_dotenv()
-
+from app.questoes_autorais import ARQUIVO_CATALOGO
 
 def create_app(test_config=None):
+    load_dotenv()
     app = Flask(__name__)
 
     api_jwt_key = (
@@ -47,6 +46,7 @@ def create_app(test_config=None):
         "sqlite:///banco_dados.db",
     )
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
+    app.config["INEDITAS_CATALOGO"] = os.getenv("INEDITAS_CATALOGO") or ARQUIVO_CATALOGO
 
     # Configurações JWT
     app.config["JWT_SECRET_KEY"] = api_jwt_key
@@ -140,6 +140,7 @@ def create_app(test_config=None):
     from app.routes.comunicados import comunicados_bp
     from app.routes.cargos import cargos_bp
     from app.routes.novidades import novidades_bp
+    from app.routes.ineditas import ineditas_bp
 
     app.register_blueprint(auth_bp)
     app.register_blueprint(admin_bp)
@@ -153,6 +154,7 @@ def create_app(test_config=None):
     app.register_blueprint(comunicados_bp)
     app.register_blueprint(cargos_bp)
     app.register_blueprint(novidades_bp)
+    app.register_blueprint(ineditas_bp)
 
     @app.after_request
     def adicionar_headers_de_seguranca(resposta):
@@ -191,9 +193,7 @@ def create_app(test_config=None):
             "erro": "Muitas tentativas. Aguarde antes de tentar novamente."
         }), 429
 
-    # Importa os modelos e cria as tabelas
-    from app import models
-
+    # Cria as tabelas dos modelos registrados pelas rotas.
     with app.app_context():
         db.create_all()
         _migrar_colunas_de_contas()

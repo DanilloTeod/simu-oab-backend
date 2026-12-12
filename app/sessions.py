@@ -37,6 +37,24 @@ def iniciar_sessao(estudante):
     return token_da_sessao(estudante, sessao_id)
 
 
+def coordenar_escrita_do_aluno(estudante_id, auth_version=None):
+    """Serializa gravações do histórico com a exclusão da conta.
+
+    O UPDATE sem mudança de valor também obtém o lock de escrita no SQLite.
+    A versão, quando fornecida, confirma que o aluno continua ativo.
+    """
+    consulta = update(Estudante).where(Estudante.id == estudante_id)
+    if auth_version is not None:
+        consulta = consulta.where(
+            Estudante.auth_version == auth_version,
+            Estudante.is_deleted.is_(False),
+        )
+    return db.session.execute(
+        consulta.values(is_deleted=Estudante.is_deleted)
+        .execution_options(synchronize_session=False)
+    ).rowcount == 1
+
+
 def encerrar_sessao(sessao_id, estudante_id):
     Sessao.query.filter_by(id=sessao_id, estudante_id=estudante_id).delete(
         synchronize_session=False,

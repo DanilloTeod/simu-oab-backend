@@ -113,6 +113,23 @@ class ResultadoSimulado(db.Model):
     data_envio = db.Column(db.DateTime, default=lambda: datetime.now(timezone.utc), index=True)
 
 
+class SessaoInedita(db.Model):
+    """Sessão com catálogo fixado no início e correção persistida pelo servidor."""
+
+    id = db.Column(db.String(32), primary_key=True)
+    estudante_id = db.Column(db.Integer, db.ForeignKey("estudante.id"), nullable=False, index=True)
+    modo = db.Column(db.String(12), nullable=False)
+    origem = db.Column(db.String(10), nullable=False)
+    questoes = db.Column(db.JSON, nullable=False)
+    respostas = db.Column(db.JSON, nullable=True)
+    quantidade_respondida = db.Column(db.Integer, nullable=False, default=0)
+    criada_em = db.Column(db.DateTime(timezone=True), nullable=False)
+    corrigida_em = db.Column(db.DateTime(timezone=True), nullable=True)
+    resultado_id = db.Column(
+        db.Integer, db.ForeignKey("resultado_simulado.id"), unique=True, nullable=True,
+    )
+
+
 class Presenca(db.Model):
     session_id = db.Column(db.String(36), primary_key=True)
     estudante_id = db.Column(db.Integer, db.ForeignKey('estudante.id'), nullable=True, index=True)

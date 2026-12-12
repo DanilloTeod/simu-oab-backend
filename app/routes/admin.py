@@ -10,9 +10,11 @@ from app.extensions import db
 from app.date_utils import isoformat_utc
 from app.models import (
     Apoiador, Cargo, Estudante, Presenca, RespostaRevisao, ResultadoSimulado,
-    Sessao, TrocaEmailPendente,
+    Sessao, SessaoInedita, TrocaEmailPendente,
 )
+from app.historico import com_origem_inedita, serializar_simulado
 from app.idempotencia import apagar_envios
+from app.sessions import coordenar_escrita_do_aluno
 from app.temas import TEMAS_EXTRAS, normalizar_temas
 from app.permissoes import (
     acesso,
@@ -67,10 +69,16 @@ def limpar_presencas_antigas(agora):
 def apagar_historico(estudante_id):
     """Apaga de vez os simulados e as respostas do "revisar erros".
 
-    As estatísticas, o gráfico de evolução e a lista de erros para revisar
-    são calculados a partir dessas duas tabelas, então somem junto.
-    Devolve quantas linhas foram apagadas de cada uma. Não faz commit.
+    O histórico inclui as sessões de inéditas e as duas filas de erros.
+    Devolve os números de simulados e respostas de revisão apagados.
+    Não faz commit.
     """
+    coordenar_escrita_do_aluno(estudante_id)
+    sessoes_ineditas = SessaoInedita.query.filter_by(estudante_id=estudante_id)
+    revisoes_ineditas = sessoes_ineditas.filter_by(modo="review").with_entities(
+        db.func.coalesce(db.func.sum(SessaoInedita.quantidade_respondida), 0),
+    ).scalar()
+    sessoes_ineditas.delete(synchronize_session=False)
     simulados = ResultadoSimulado.query.filter_by(
         estudante_id=estudante_id
     ).delete(synchronize_session=False)
@@ -79,7 +87,7 @@ def apagar_historico(estudante_id):
     ).delete(synchronize_session=False)
     # As chaves de reenvio guardam uma cópia da resposta do salvar.
     apagar_envios(estudante_id)
-    return simulados, revisoes
+    return simulados, revisoes + revisoes_ineditas
 
 
 def excluir_conta(estudante, apagar_simulados):
@@ -92,6 +100,7 @@ def excluir_conta(estudante, apagar_simulados):
 
     O histórico mantido não inclui o nome nem o email originais.
     """
+    coordenar_escrita_do_aluno(estudante.id)
     estudante.nome_original = None
     estudante.email_original = None
     Apoiador.query.filter_by(estudante_id=estudante.id).delete(synchronize_session=False)
@@ -103,6 +112,9 @@ def excluir_conta(estudante, apagar_simulados):
     if apagar_simulados:
         apagar_historico(estudante.id)
     else:
+        SessaoInedita.query.filter_by(
+            estudante_id=estudante.id, corrigida_em=None,
+        ).delete(synchronize_session=False)
         apagar_envios(estudante.id)
     estudante.nome = nome_conta_excluida(estudante.id)
     estudante.email = f"excluida-{estudante.id}@invalid.invalid"
@@ -253,20 +265,16 @@ def dashboard_admin():
         .all()
     )
     simulados = (
-        ResultadoSimulado.query
+        com_origem_inedita(ResultadoSimulado.query)
         .order_by(ResultadoSimulado.data_envio.desc())
         .all()
     )
     simulados_por_estudante = {}
-    for simulado in simulados:
-        simulados_por_estudante.setdefault(simulado.estudante_id, []).append({
-            "id": simulado.id,
-            "edition": simulado.edicao_prova,
-            "total_questions": simulado.questoes_totais,
-            "score": simulado.questoes_corretas,
-            "answers": simulado.respostas_marcadas,
-            "submitted_at": isoformat_utc(simulado.data_envio),
-        })
+    for linha in simulados:
+        simulado = linha[0]
+        simulados_por_estudante.setdefault(simulado.estudante_id, []).append(
+            serializar_simulado(*linha),
+        )
 
     def aluno(estudante):
         if not ve_alunos:

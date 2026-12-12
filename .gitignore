@@ -6,3 +6,7 @@ instance
 banco_dados.db
 *.sqlite
 *.sqlite3
+/app/data/questoes_autorais.json
+/app/data/.questoes-autorais.lock
+/app/data/.questoes-autorais-backups/
+/app/data/.questoes-autorais-*.tmp

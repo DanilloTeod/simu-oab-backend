@@ -3,8 +3,9 @@ from time import monotonic
 
 from app.extensions import db, limiter # importa banco de dados
 from flask_jwt_extended import jwt_required, get_jwt_identity # função que gera token jwt
-from app.models import RespostaRevisao, ResultadoSimulado
+from app.models import RespostaRevisao, ResultadoSimulado, SessaoInedita
 from app.date_utils import isoformat_utc
+from app.historico import com_origem_inedita, origem_inedita, serializar_simulado
 from app.validators import validar_simulado
 from app.idempotencia import chave_do_pedido, registrar_envio, resposta_guardada
 from sqlalchemy.exc import IntegrityError
@@ -92,7 +93,7 @@ def historico():
     )
     total = consulta.count()
     simulados_estudante = (
-        consulta
+        com_origem_inedita(consulta)
         .order_by(
             ResultadoSimulado.data_envio.desc(),
             ResultadoSimulado.id.desc(),
@@ -103,15 +104,7 @@ def historico():
     )
 
     historico_serializado = [
-        {
-            "id": simulado.id,
-            "edition": simulado.edicao_prova,
-            "total_questions": simulado.questoes_totais,
-            "score": simulado.questoes_corretas,
-            "answers": simulado.respostas_marcadas,
-            "submitted_at": isoformat_utc(simulado.data_envio),
-        }
-        for simulado in simulados_estudante
+        serializar_simulado(*linha) for linha in simulados_estudante
     ]
 
     resposta = jsonify(historico_serializado)
@@ -130,8 +123,7 @@ MAX_PONTOS_EVOLUCAO = 20
 def estatisticas():
     estudante_id = int(get_jwt_identity())
     simulados = (
-        ResultadoSimulado.query
-        .filter_by(estudante_id=estudante_id)
+        com_origem_inedita(ResultadoSimulado.query.filter_by(estudante_id=estudante_id))
         .order_by(ResultadoSimulado.data_envio.asc(), ResultadoSimulado.id.asc())
         .all()
     )
@@ -140,7 +132,7 @@ def estatisticas():
     evolucao = []
     questoes_resolvidas = 0
     acertos_totais = 0
-    for simulado in simulados:
+    for simulado, identificador, modo, origem in simulados:
         respostas = (
             simulado.respostas_marcadas
             if isinstance(simulado.respostas_marcadas, list)
@@ -171,6 +163,7 @@ def estatisticas():
                 if simulado.questoes_totais else 0
             ),
             "submitted_at": isoformat_utc(simulado.data_envio),
+            **origem_inedita(identificador, modo, origem),
         })
 
     def percentual(acertos, total):
@@ -213,8 +206,11 @@ def _numeros_publicos():
         db.func.coalesce(db.func.sum(ResultadoSimulado.questoes_totais), 0),
     ).one()
     revisoes = db.session.query(db.func.count(RespostaRevisao.id)).scalar() or 0
+    revisoes_ineditas = db.session.query(
+        db.func.coalesce(db.func.sum(SessaoInedita.quantidade_respondida), 0),
+    ).filter(SessaoInedita.modo == "review").scalar()
     valor = {
-        "questions_solved": int(questoes) + int(revisoes),
+        "questions_solved": int(questoes) + int(revisoes) + int(revisoes_ineditas),
         "completed_simulations": int(simulados),
     }
     _cache_publico.update(valor=valor, expira_em=agora + CACHE_PUBLICO_SEGUNDOS)
